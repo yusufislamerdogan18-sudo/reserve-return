@@ -1,0 +1,144 @@
+import { Account, Asset, Keypair, Networks, Operation, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
+import { describe, expect, it } from "vitest";
+import {
+  classify, DAY, accountStatus, type AccountView, buildClosing, buildOptOut, explain, amountToStroops, DEFAULT_DUST, guardAmount, INT64_MAX,
+  nextClosing, planOpenedAt, buildOpening, type Policy, prepareSubmission, SEQUENCE_GAP, signClosings, stroopsToAmount, verifyClosing,
+} from "../src/core/index.ts";
+
+const user = Keypair.random(), sponsor = Keypair.random(), guardIssuer = Keypair.random();
+const usd = new Asset("USD", Keypair.random().publicKey());
+const policy: Policy = {
+  networkPassphrase: Networks.TESTNET, sponsor: sponsor.publicKey(), guardIssuer: guardIssuer.publicKey(),
+  assets: [usd], idleSeconds: 90 * 86400, dustStroops: DEFAULT_DUST,
+};
+const openedAt = 5_000_000_000n;
+
+describe("guard", () => {
+  it("leaves room for exactly the dust limit", () => {
+    expect(INT64_MAX - amountToStroops(guardAmount(DEFAULT_DUST))).toBe(DEFAULT_DUST);
+  });
+  it("refuses a dust limit that is real money or negative", () => {
+    expect(() => guardAmount(10_000_000n)).toThrow();
+    expect(() => guardAmount(-1n)).toThrow();
+  });
+  it("formats stroops", () => {
+    expect(stroopsToAmount(1n)).toBe("0.0000001");
+    expect(stroopsToAmount(12_345_678n)).toBe("1.2345678");
+  });
+});
+
+describe("opening", () => {
+  it("plans a sequence number new accounts have not reached yet", () => {
+    expect(planOpenedAt(100)).toBeGreaterThan(100n << 32n);
+  });
+  it("gives the user no XLM and starts the idle clock with the planned number", () => {
+    const tx = buildOpening(new Account(policy.sponsor, "1"), user.publicKey(), openedAt, policy);
+    expect(tx.operations[1]).toMatchObject({ type: "createAccount", startingBalance: "0.0000000" });
+    expect(tx.operations.at(-1)).toMatchObject({ type: "bumpSequence", bumpTo: openedAt.toString(), source: user.publicKey() });
+  });
+});
+
+describe("closing", () => {
+  it("survives user activity: valid from the opening sequence up to its own", () => {
+    const tx = buildClosing(user.publicKey(), openedAt, 2, policy);
+    expect(tx.minAccountSequence).toBe(openedAt.toString());
+    expect(BigInt(tx.sequence)).toBe(openedAt + 2n * SEQUENCE_GAP);
+    expect(tx.minAccountSequenceAge?.toString()).toBe(String(90 * 86400));
+  });
+  it("ends by merging into the sponsor", () => {
+    const last = buildClosing(user.publicKey(), openedAt, 1, policy).operations.at(-1);
+    expect(last).toMatchObject({ type: "accountMerge", destination: policy.sponsor });
+  });
+  it("moves to the next signature once one is used up", () => {
+    const record = signClosings(user, openedAt, policy);
+    expect(nextClosing(record, openedAt, policy)?.sequence).toBe((openedAt + SEQUENCE_GAP).toString());
+    expect(nextClosing(record, openedAt + SEQUENCE_GAP, policy)?.sequence).toBe((openedAt + 2n * SEQUENCE_GAP).toString());
+    expect(nextClosing(record, openedAt + 3n * SEQUENCE_GAP, policy)).toBeUndefined();
+  });
+  it("is paid by the sponsor, not the user", () => {
+    const closing = nextClosing(signClosings(user, openedAt, policy), openedAt, policy)!;
+    const outer = prepareSubmission(closing, sponsor, guardIssuer, policy.networkPassphrase);
+    expect(outer.feeSource).toBe(policy.sponsor);
+    expect(outer.innerTransaction.fee).toBe("0");
+    expect(outer.innerTransaction.signatures).toHaveLength(3);
+  });
+  it("opt-out moves the sequence past every signed closing", () => {
+    const record = signClosings(user, openedAt, policy);
+    const op = buildOptOut(new Account(user.publicKey(), openedAt.toString()), record, policy).operations[0] as Operation.BumpSequence;
+    expect(nextClosing(record, BigInt(op.bumpTo), policy)).toBeUndefined();
+  });
+  it("rejects closing number 0", () => expect(() => buildClosing(user.publicKey(), openedAt, 0, policy)).toThrow());
+});
+
+describe("verifyClosing", () => {
+  const check = (tx: Transaction, p = policy) => verifyClosing(tx.toXDR(), user.publicKey(), openedAt, p);
+  it("accepts what the policy promises", () => {
+    expect(check(buildClosing(user.publicKey(), openedAt, 3, policy))).toEqual({ ok: true, closing: 3 });
+  });
+  it.each<[string, Policy]>([
+    ["another destination", { ...policy, sponsor: Keypair.random().publicKey() }],
+    ["a shorter idle time", { ...policy, idleSeconds: 60 }],
+    ["a higher dust limit", { ...policy, dustStroops: 9_000_000n }],
+    ["another asset list", { ...policy, assets: [] }],
+  ])("refuses %s", (_, other) => {
+    expect(check(buildClosing(user.publicKey(), openedAt, 1, other)).ok).toBe(false);
+  });
+  it("refuses an extra operation", () => {
+    const tx = new TransactionBuilder(new Account(user.publicKey(), (openedAt + SEQUENCE_GAP - 1n).toString()), {
+      fee: "0", networkPassphrase: policy.networkPassphrase,
+    }).addOperation(Operation.payment({ destination: policy.sponsor, asset: usd, amount: "5" })).setTimeout(0).build();
+    expect(check(tx).ok).toBe(false);
+  });
+  it("refuses another account and unreadable input", () => {
+    expect(check(buildClosing(Keypair.random().publicKey(), openedAt, 1, policy)).ok).toBe(false);
+    expect(verifyClosing("nope", user.publicKey(), openedAt, policy).ok).toBe(false);
+  });
+});
+
+describe("accountStatus", () => {
+  const rules = { trustlines: 1, idleSeconds: 60, dustStroops: DEFAULT_DUST };
+  const view = (over: Partial<AccountView> = {}): AccountView => ({
+    sequence: "1", sequence_time: "1000", subentry_count: 1,
+    balances: [{ asset_type: "credit_alphanum4", asset_code: "USD", balance: "0.0000000" }, { asset_type: "native", balance: "0.0000000" }],
+    ...over,
+  });
+  it("is ready exactly when the idle time has passed", () => {
+    expect(accountStatus(view(), rules, 1059)).toEqual({ state: "waiting", secondsLeft: 1 });
+    expect(accountStatus(view(), rules, 1060)).toEqual({ state: "ready" });
+  });
+  it("allows XLM up to the dust limit and no token balance at all", () => {
+    const holding = (asset_type: string, balance: string) => accountStatus(view({ balances: [{ asset_type, balance }] }), rules, 9999).state;
+    expect(holding("native", "0.0100000")).toBe("ready");
+    expect(holding("native", "0.0100001")).toBe("in-use");
+    expect(holding("credit_alphanum4", "0.0000001")).toBe("in-use");
+  });
+  it("counts an unexpected or missing entry as in use", () => {
+    expect(accountStatus(view({ subentry_count: 2 }), rules, 9999).state).toBe("in-use");
+    expect(accountStatus(view({ subentry_count: 0 }), rules, 9999).state).toBe("in-use");
+  });
+});
+
+describe("explain", () => {
+  it.each([
+    [{ operations: ["op_success", "op_line_full"] }, "holds XLM"],
+    [{ operations: ["op_invalid_limit", "op_has_sub_entries"] }, "token balance"],
+    [{ inner_transaction: "tx_bad_minseq_age_or_gap" }, "too recently"],
+    [{ transaction: "tx_something_new" }, "tx_something_new"],
+  ])("%j", (codes, text) => expect(explain(codes)).toContain(text));
+});
+
+describe("report", () => {
+  const now = 1_000 * DAY;
+  const base = { id: "G", balances: [{ asset_type: "native", balance: "0.0000000" }] };
+  it("uses the same limits as a closing", () => {
+    const kind = (asset_type: string, balance: string) => classify({ ...base, balances: [{ asset_type, balance }] }, now);
+    expect(kind("native", "0.0000001")).toBe("empty and idle");
+    expect(kind("native", "0.0100001")).toBe("holds something");
+    expect(kind("credit_alphanum4", "0.0000001")).toBe("holds something");
+  });
+  it("trusts the user's own last transaction over later changes by others", () => {
+    const changed = new Date((now - DAY) * 1000).toISOString();
+    expect(classify({ ...base, sequence_time: String(now - 91 * DAY), last_modified_time: changed }, now)).toBe("empty and idle");
+    expect(classify({ ...base, last_modified_time: changed }, now)).toBe("empty, recently active");
+  });
+});

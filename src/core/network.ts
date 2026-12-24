@@ -1,0 +1,35 @@
+import { type FeeBumpTransaction, Horizon, Networks, type Transaction } from "@stellar/stellar-sdk";
+import { explain, type ResultCodes } from "./explain.ts";
+
+export const TESTNET = {
+  horizon: "https://horizon-testnet.stellar.org",
+  friendbot: "https://friendbot.stellar.org",
+  passphrase: Networks.TESTNET,
+  explorer: "https://stellar.expert/explorer/testnet",
+};
+
+export type Submission =
+  | { accepted: true; hash: string }
+  | { accepted: false; hash: string; reason: string; codes: ResultCodes };
+
+export const hashHex = (tx: Transaction | FeeBumpTransaction): string =>
+  Array.from(tx.hash(), (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+/** Submits and returns the network's answer. Only a real refusal becomes `accepted: false`. */
+export async function submit(server: Horizon.Server, tx: Transaction | FeeBumpTransaction): Promise<Submission> {
+  const hash = hashHex(tx);
+  try {
+    await server.submitTransaction(tx);
+    return { accepted: true, hash };
+  } catch (error) {
+    const codes = (error as { response?: { data?: { extras?: { result_codes?: ResultCodes } } } })
+      .response?.data?.extras?.result_codes;
+    if (!codes) throw error; // timeout or outage: the outcome is unknown, do not call it a refusal
+    return { accepted: false, hash, reason: explain(codes), codes };
+  }
+}
+
+export async function fund(address: string): Promise<void> {
+  const response = await fetch(`${TESTNET.friendbot}?addr=${encodeURIComponent(address)}`);
+  if (!response.ok) throw new Error(`Friendbot answered ${response.status}`);
+}

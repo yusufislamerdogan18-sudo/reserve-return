@@ -1,0 +1,99 @@
+import {
+  Account, Asset, Horizon, Keypair, Operation, type Transaction, TransactionBuilder, type xdr,
+} from "@stellar/stellar-sdk";
+import { signClosings } from "./closing.ts";
+import { fund, submit, type Submission, TESTNET } from "./network.ts";
+import { buildOpening, planOpenedAt } from "./opening.ts";
+import { sweepOne, type SweepResult } from "./sweep.ts";
+import { type ClosingRecord, DEFAULT_DUST, type Policy } from "./types.ts";
+import { verifyClosing } from "./verify.ts";
+
+export interface DemoUser { keys: Keypair; record: ClosingRecord; openedTx: string }
+
+/** A throwaway wallet app on testnet: sponsor, guard issuer and a test dollar. */
+export class DemoApp {
+  readonly server = new Horizon.Server(TESTNET.horizon);
+  readonly sponsor = Keypair.random();
+  readonly guardIssuer = Keypair.random();
+  readonly dollarIssuer = Keypair.random();
+  readonly dollar = new Asset("TESTUSD", this.dollarIssuer.publicKey());
+  readonly policy: Policy;
+
+  constructor(idleSeconds: number) {
+    this.policy = {
+      networkPassphrase: TESTNET.passphrase, sponsor: this.sponsor.publicKey(),
+      guardIssuer: this.guardIssuer.publicKey(), assets: [this.dollar], idleSeconds, dustStroops: DEFAULT_DUST,
+    };
+  }
+
+  async start(): Promise<void> {
+    await Promise.all([this.sponsor, this.guardIssuer, this.dollarIssuer].map((k) => fund(k.publicKey())));
+    // AUTH_REVOCABLE (2) lets the closing delete its own guard offer.
+    await this.mustSend(this.guardIssuer, [Operation.setOptions({ setFlags: 2 })]);
+  }
+
+  /** The user signs the closings and checks them; only then does the sponsor pay for the account. */
+  async openUser(): Promise<DemoUser> {
+    const keys = Keypair.random();
+    const ledger = (await this.server.ledgers().order("desc").limit(1).call()).records[0]!.sequence;
+    const openedAt = planOpenedAt(ledger);
+    const record = signClosings(keys, openedAt, this.policy);
+    for (const xdr of record.closings) {
+      const verdict = verifyClosing(xdr, keys.publicKey(), openedAt, this.policy);
+      if (!verdict.ok) throw new Error(verdict.reason);
+    }
+    const opening = buildOpening(await this.load(this.sponsor.publicKey()), keys.publicKey(), openedAt, this.policy);
+    opening.sign(this.sponsor, keys);
+    const openedTx = this.accepted(await submit(this.server, opening));
+    if ((await this.load(keys.publicKey())).sequenceNumber() !== record.openedAt) {
+      throw new Error("The opening landed too late; its closings do not fit");
+    }
+    return { keys, record, openedTx };
+  }
+
+  sendDollars = (to: string, amount: string) =>
+    this.mustSend(this.dollarIssuer, [Operation.payment({ destination: to, asset: this.dollar, amount })]);
+  sendXlm = (to: string, amount: string) =>
+    this.mustSend(this.sponsor, [Operation.payment({ destination: to, asset: Asset.native(), amount })]);
+
+  /** The user sends something themselves; the sponsor pays the fee. */
+  async userSends(user: Keypair, build: xdr.Operation[] | ((account: Account) => Transaction)): Promise<string> {
+    const account = await this.load(user.publicKey());
+    const inner = typeof build === "function" ? build(account) : this.transaction(account, build, "0");
+    inner.sign(user);
+    const outer = TransactionBuilder.buildFeeBumpTransaction(this.sponsor, "1000", inner, this.policy.networkPassphrase);
+    outer.sign(this.sponsor);
+    return this.accepted(await submit(this.server, outer));
+  }
+
+  close(user: DemoUser, force = false): Promise<SweepResult> {
+    return sweepOne(this.server, user.record, this.policy, { sponsor: this.sponsor, guardIssuer: this.guardIssuer }, { force });
+  }
+
+  /** XLM the sponsor cannot spend because it backs other accounts' reserves. */
+  async lockedXlm(): Promise<number> {
+    const account = await this.server.loadAccount(this.sponsor.publicKey());
+    return account.num_sponsoring * 0.5;
+  }
+
+  private async load(address: string): Promise<Account> {
+    return new Account(address, (await this.server.loadAccount(address)).sequenceNumber());
+  }
+
+  private async mustSend(source: Keypair, operations: xdr.Operation[]): Promise<string> {
+    const tx = this.transaction(await this.load(source.publicKey()), operations, "10000");
+    tx.sign(source);
+    return this.accepted(await submit(this.server, tx));
+  }
+
+  private transaction(account: Account, operations: xdr.Operation[], fee: string): Transaction {
+    const builder = new TransactionBuilder(account, { fee, networkPassphrase: this.policy.networkPassphrase }).setTimeout(120);
+    operations.forEach((op) => builder.addOperation(op));
+    return builder.build();
+  }
+
+  private accepted(result: Submission): string {
+    if (!result.accepted) throw new Error(result.reason);
+    return result.hash;
+  }
+}

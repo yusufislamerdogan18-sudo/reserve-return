@@ -1,0 +1,30 @@
+import { Horizon, type Keypair, NotFoundError } from "@stellar/stellar-sdk";
+import { nextClosing, prepareSubmission } from "./closing.ts";
+import { submit, type Submission } from "./network.ts";
+import { accountStatus, type AccountView, type Status } from "./status.ts";
+import type { ClosingRecord, Policy } from "./types.ts";
+
+export type SweepResult =
+  | { account: string; action: "skipped"; status: Status }
+  | { account: string; action: "gone" | "out-of-closings" }
+  | { account: string; action: "submitted"; result: Submission };
+
+/** Closes one account if it looks idle and empty. `force` skips the preview and lets the network decide. */
+export async function sweepOne(
+  server: Horizon.Server, record: ClosingRecord, policy: Policy,
+  keys: { sponsor: Keypair; guardIssuer: Keypair }, options: { force?: boolean } = {},
+): Promise<SweepResult> {
+  let account: AccountView;
+  try {
+    account = (await server.loadAccount(record.account)) as unknown as AccountView;
+  } catch (error) {
+    if (error instanceof NotFoundError) return { account: record.account, action: "gone" };
+    throw error;
+  }
+  const status = accountStatus(account, { ...policy, trustlines: policy.assets.length }, Math.floor(Date.now() / 1000));
+  if (status.state !== "ready" && !options.force) return { account: record.account, action: "skipped", status };
+  const closing = nextClosing(record, BigInt(account.sequence), policy);
+  if (!closing) return { account: record.account, action: "out-of-closings" };
+  const tx = prepareSubmission(closing, keys.sponsor, keys.guardIssuer, policy.networkPassphrase);
+  return { account: record.account, action: "submitted", result: await submit(server, tx) };
+}
