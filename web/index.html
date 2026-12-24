@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reserve Return, live on Stellar testnet</title>
+  <meta name="description" content="Wallet apps get back the XLM they lock for new users who never show up, and the Stellar network refuses if the account is in use.">
+  <meta name="theme-color" content="#12352c">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%2312352c' d='M0 0h32v32H0z'/%3E%3Cpath fill='%23a98cff' d='M5 10h6v12H5zm8 0h6v12h-6zm8 0h6v12h-6z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body data-stage="intro">
+  <main>
+    <div class="screen">
+      <p class="brand"><strong>Reserve Return</strong> <span id="tagline" hidden>Get back the XLM you lock for users who never show up</span></p>
+      <p class="notice">Testnet only. Throwaway accounts, no real money.</p>
+
+      <section class="app" aria-label="The wallet app">
+        <div id="intro">
+          <h1>Get back the XLM you lock for users who never show up.</h1>
+          <p class="lead">Your wallet app locks about 1.5 XLM to open a Stellar account for each new user. If the account stays empty and idle, Reserve Return closes it and you can spend that XLM again. If it is in use, the Stellar network refuses.</p>
+          <button id="open" class="primary" type="button">Open account</button>
+          <p id="open-note" class="note"></p>
+          <noscript><p class="note">This demo sends real testnet transactions from your browser, so it needs JavaScript.</p></noscript>
+        </div>
+
+        <div id="account" hidden>
+          <h1 id="title" tabindex="-1"></h1>
+          <p id="opened" class="opened"><span></span> <a target="_blank" rel="noreferrer" hidden>View transaction</a></p>
+          <ul id="cases" class="cases"></ul>
+          <div class="act">
+            <button id="act" class="primary" type="button"></button>
+            <div id="clock" class="clock">
+              <p><b id="seconds"></b> <span id="clock-label"></span></p>
+              <div class="track" aria-hidden="true"><i id="bar"></i></div>
+              <p class="scale">60 seconds here, 90 days in real use</p>
+            </div>
+          </div>
+          <p class="note"><span id="act-note"></span> <button id="skip" class="plain" type="button" hidden>Open another account</button></p>
+        </div>
+      </section>
+
+      <section class="network" aria-label="The Stellar network">
+        <h2 class="label">XLM the app has locked</h2>
+        <div class="locked">
+          <p class="amount"><span id="amount">0</span><small> XLM</small></p>
+          <div>
+            <div id="blocks" class="blocks" aria-hidden="true"></div>
+            <p class="source">One block is 0.5 XLM.<br><a id="source" target="_blank" rel="noreferrer" hidden>View the app's account</a></p>
+          </div>
+        </div>
+
+        <div id="answer" class="answer" data-kind="none">
+          <h2 id="verdict"></h2>
+          <p id="reason" class="reason"></p>
+          <p id="meaning"></p>
+          <p id="codes" class="codes"></p>
+          <p><a id="proof" target="_blank" rel="noreferrer" hidden></a></p>
+        </div>
+      </section>
+
+      <section class="past" aria-label="Earlier answers">
+        <div id="past" hidden>
+          <h2 class="label">Earlier answers</h2>
+          <ol id="history" class="history"></ol>
+        </div>
+      </section>
+    </div>
+
+    <section class="limits">
+      <h2>What this does not do</h2>
+      <ul>
+        <li>It does not free XLM that is already locked. It works for accounts opened with it.</li>
+        <li>The network does not look at Soroban tokens, contract positions or claimable balances in this transaction. An app that uses them must check them first.</li>
+        <li>It does not return the last crumbs to the user. Up to 0.01 XLM left in the account goes to the app.</li>
+        <li>It is not audited, and no live wallet uses it yet.</li>
+      </ul>
+    </section>
+  </main>
+  <p id="live" class="sr-only" aria-live="polite"></p>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>

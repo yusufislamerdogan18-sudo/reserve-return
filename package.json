@@ -10,6 +10,8 @@
   "scripts": {
     "demo": "tsx src/cli/demo.ts",
     "report": "tsx src/cli/report.ts",
+    "web": "vite web",
+    "web:build": "vite build web",
     "test": "vitest run test/core.test.ts",
     "typecheck": "tsc --noEmit",
     "test:network": "vitest run test/network.test.ts"

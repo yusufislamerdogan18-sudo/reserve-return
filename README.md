@@ -28,6 +28,7 @@ In about two and a half minutes it opens five accounts on testnet, tries to clos
 
 | Command | What it does |
 |---|---|
+| `npm run web` | The same demo in your browser: open an account, pick what happens to it, try to close it |
 | `npm test` | Unit tests, no network |
 | `npm run test:network` | The rules above and their edge cases on live testnet, about three minutes |
 | `npm run report -- <address>` | Read-only estimate for a real mainnet sponsor |
