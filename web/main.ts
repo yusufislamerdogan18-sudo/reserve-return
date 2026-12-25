@@ -6,6 +6,10 @@ import { showLocked } from "./locked.ts";
 
 /** Average time between two testnet ledgers. */
 const LEDGER_SECONDS = 5;
+/** Testnet is called slow when one reply takes this long. Replies normally take up to 10 seconds, but a step can need several. */
+const SLOW_REPLY_SECONDS = 15;
+/** A step that gets its replies but still drags on is called slow after this long. */
+const SLOW_STEP_SECONDS = 30;
 
 interface Answer {
   label: string;
@@ -32,14 +36,18 @@ interface UserAccount {
   settled?: boolean;
 }
 
-/** `ifUnreachable` says what is known and unknown when testnet does not reply to this step. */
-interface Progress { text: string; about: number; ifUnreachable: string; since: number }
+/** `usual` is how many seconds the step normally stays under. `ifUnreachable` says what is known and unknown when testnet does not reply to this step. */
+interface Progress { text: string; usual: number; ifUnreachable: string; since: number }
 interface Problem { text: string; retry: () => void }
 type Step = () => Promise<void>;
 
 // Everything, test keys included, lives in this object and is gone after a reload.
 const state: {
   app?: DemoApp; account?: UserAccount; answer?: Answer;
+  /** The opening call in progress. Kept when we stop waiting, so a retry joins it instead of starting a second one. */
+  opening?: Promise<DemoUser>;
+  /** An opening was started and its result is not known yet. */
+  openingUnknown?: boolean;
   busy?: Progress; problem?: Problem; asking: boolean;
   /** XLM the app has locked, as last read from the network. `stale` until it is read again after a change. */
   locked: number; stale: boolean;
@@ -67,15 +75,16 @@ function limit<T>(work: Promise<T>, seconds = 75): Promise<T> {
   return Promise.race([work, alarm]).finally(() => clearTimeout(timer));
 }
 
+const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+const isOutage = (error: unknown) => error instanceof OutOfTime || error instanceof TypeError
+  || (typeof error === "object" && error !== null && "response" in error)
+  || /timeout|friendbot|network|fetch/i.test(messageOf(error));
+
 /** An outage is never shown as a refusal: only `submit` decides what a refusal is. */
 function describeProblem(error: unknown, ifUnreachable = "Could not reach testnet."): string {
-  const message = error instanceof Error ? error.message : String(error);
-  const unreachable = error instanceof OutOfTime || error instanceof TypeError
-    || (typeof error === "object" && error !== null && "response" in error)
-    || /timeout|friendbot|network|fetch/i.test(message);
-  return unreachable
+  return isOutage(error)
     ? `${ifUnreachable} Try again.`
-    : `This step did not finish. Try again. Details: ${message}`;
+    : `This step did not finish. Try again. Details: ${messageOf(error)}`;
 }
 
 /** Runs one chain of steps at a time. After a failure, trying again resumes at the step that failed. */
@@ -99,8 +108,8 @@ async function run(...steps: Step[]): Promise<void> {
 
 const currentStep = (): Progress | undefined => state.busy;
 
-function progress(text: string, about: number, ifUnreachable: string): void {
-  state.busy = { text, about, ifUnreachable, since: performance.now() };
+function progress(text: string, usual: number, ifUnreachable: string): void {
+  state.busy = { text, usual, ifUnreachable, since: performance.now() };
   render();
 }
 
@@ -108,7 +117,7 @@ function progress(text: string, about: number, ifUnreachable: string): void {
 
 async function setUpApp(): Promise<void> {
   if (state.app) return;
-  progress("Setting up a demo wallet app on testnet", 12, "Could not reach testnet.");
+  progress("Setting up a demo wallet app on testnet", 18, "Could not reach testnet.");
   announce("Setting up a demo wallet app and opening an account, about 20 seconds.");
   const app = new DemoApp();
   await limit(app.start());
@@ -116,15 +125,29 @@ async function setUpApp(): Promise<void> {
 }
 
 async function openUser(): Promise<void> {
-  progress("Opening the user's account", 8, "Could not reach testnet, so it is not known yet if the account opened.");
-  const user = await limit(state.app!.openUser());
+  const unknown = "Could not reach testnet, so it is not known yet if the account opened.";
+  if (state.openingUnknown) {
+    progress("Checking if the last opening went through, before starting another", 30, unknown);
+    announce("Checking if the last opening went through, up to 30 seconds.");
+  } else progress("Opening the user's account", 12, unknown);
+  state.openingUnknown = true;
+  if (!state.opening) {
+    state.opening = state.app!.openUser();
+    state.opening.catch((error) => {
+      state.opening = undefined;
+      state.openingUnknown = isOutage(error);
+    });
+  }
+  const user = await limit(state.opening);
+  state.opening = undefined;
+  state.openingUnknown = false;
   state.account = { user, idleSince: performance.now() };
   state.stale = true;
 }
 
 /** The number on screen always comes from the app's account on the network. */
 const readLocked = (change: "open" | "closed"): Step => async () => {
-  progress("Reading the new locked amount", 3, `The account is ${change}, but the new locked amount could not be read.`);
+  progress("Reading the new locked amount", 6, `The account is ${change}, but the new locked amount could not be read.`);
   const before = state.locked;
   for (let tries = 0; tries < 6; tries++) {
     state.locked = await limit(state.app!.lockedXlm(), 20);
@@ -143,7 +166,7 @@ async function openAccount(): Promise<void> {
   state.asking = false;
   await run(setUpApp, openUser, readLocked("open"), async () => {
     announce(`Account opened. The app has ${state.locked} XLM locked. Now pick what happens to the account.`);
-    if (firstTime) $("title").focus({ preventScroll: true });
+    if (firstTime || document.activeElement === document.body) $("title").focus({ preventScroll: true });
   });
 }
 
@@ -152,7 +175,7 @@ async function sendEvent(): Promise<void> {
   const { app, account } = state;
   const { send, sending, sent } = account!.picked!;
   if (!app || !account || !send || account.eventTx) return;
-  progress(sending!, 6, `Could not reach testnet, so it is not known yet if the ${sent} arrived.`);
+  progress(sending!, 12, `Could not reach testnet, so it is not known yet if the ${sent} arrived.`);
   const landed = account.sending ? await latestTx(account.user) : undefined;
   account.sending = true;
   account.eventTx = landed && landed !== account.user.openedTx ? landed : await limit(send(app, account.user));
@@ -199,7 +222,7 @@ async function tryToClose(rightNow: boolean): Promise<void> {
  */
 const waitForLedger = ({ user }: UserAccount): Step => async () => {
   const ifUnreachable = "Could not reach testnet. The closing was not sent yet.";
-  progress("Checking testnet's own clock", 3, ifUnreachable);
+  progress("Checking testnet's own clock", 6, ifUnreachable);
   const { server } = state.app!;
   const { sequence_time } = await limit(server.loadAccount(user.keys.publicKey()), 20);
   const firstLedger = Number(BigInt(user.record.openedAt) >> 32n);
@@ -220,8 +243,8 @@ const waitForLedger = ({ user }: UserAccount): Step => async () => {
 
 const askNetwork = (account: UserAccount, label: string): Step => async () => {
   state.asking = true;
-  announce("Asking the network to close the account, about 7 seconds.");
-  progress("Asking the network to close the account", 7,
+  announce("Asking the network to close the account, usually under 12 seconds.");
+  progress("Asking the network to close the account", 12,
     "Could not reach testnet, so there is no answer yet. This is not a refusal.");
   const sweep = await limit(state.app!.close(account.user, true));
   if (sweep.action === "gone") {
@@ -340,12 +363,20 @@ function render(): void {
 }
 
 const secondsSpent = (step: Progress) => Math.floor((performance.now() - step.since) / 1000);
-const isSlow = (step?: Progress) => Boolean(step && secondsSpent(step) > step.about);
+
+let lastReplyAt = 0;
+new PerformanceObserver((list) => {
+  for (const { startTime, duration } of list.getEntries()) lastReplyAt = Math.max(lastReplyAt, startTime + duration);
+}).observe({ type: "resource" });
+
+const isSlow = (step?: Progress) => Boolean(step && (
+  performance.now() - Math.max(step.since, lastReplyAt) >= SLOW_REPLY_SECONDS * 1000
+  || secondsSpent(step) >= Math.max(step.usual, SLOW_STEP_SECONDS)));
 
 function describeProgress(step: Progress): string {
-  return isSlow(step)
-    ? `Testnet is slow. ${step.text}, ${secondsSpent(step)} s so far.`
-    : `${step.text}. ${secondsSpent(step)} s of about ${step.about} s.`;
+  const seconds = secondsSpent(step);
+  if (isSlow(step)) return `Testnet is slow. ${step.text}, ${seconds}\u00a0s so far.`;
+  return `${step.text}. ${seconds}\u00a0s${seconds < step.usual ? `, usually under ${step.usual}\u00a0s` : " so far"}.`;
 }
 
 function renderAccount(progressText?: string): void {
@@ -357,8 +388,10 @@ function renderAccount(progressText?: string): void {
     : !account.settled ? "Now the app wants its 1.5 XLM back."
     : answer?.verdict === "Closed" ? "The app got its 1.5 XLM back."
     : "The network kept this account open.");
+  $("account").dataset.step = !account ? "opening" : !picked ? "choose" : account.settled ? "settled" : "picked";
+  $("signed").hidden = !account || Boolean(account.settled && answer?.verdict === "Closed");
   put($("opened").firstElementChild!, account
-    ? `Account ${short(account.user.keys.publicKey())} is open. The user signed its closing in advance.`
+    ? `Account ${short(account.user.keys.publicKey())} is open.`
     : "The user signs the closing first, then the app pays to open the account.");
   if (account?.settled && answer?.verdict === "Closed") {
     put($("opened").firstElementChild!, `Account ${short(account.user.keys.publicKey())} was opened, then closed.`);
@@ -386,6 +419,8 @@ function renderAccount(progressText?: string): void {
 
   $("early").hidden = Boolean(busy || problem || answer || !waiting);
   $("skip").hidden = Boolean(busy || !account || !(problem || (answer && !account.settled)));
+
+  $("more").hidden = !account?.settled;
 
   $("clock").hidden = Boolean(account?.settled);
   put($("seconds"), String(Math.min(DEMO_IDLE_SECONDS, Math.max(0, Math.ceil(left)))));

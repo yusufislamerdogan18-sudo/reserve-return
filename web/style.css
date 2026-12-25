@@ -192,27 +192,33 @@ h1 {
   [data-stage="account"] .screen { grid-template-rows: auto auto auto 1fr auto; }
   .app { grid-row: auto; }
   .brand, .app, .notice, .network, .past { padding-inline: 1.25rem; }
-  .brand { padding-block: 0.9rem 0; }
+  .brand { padding-block: 0.8rem 0; }
   #tagline { display: none; }
-  .notice { padding-block: 0.25rem 0.8rem; background: none; color: var(--on-dark-soft); font-weight: 400; }
+  .notice { padding-block: 0.2rem 0.65rem; background: none; color: var(--on-dark-soft); font-weight: 400; }
   [data-stage="intro"] .app { padding-block: 1.6rem 2rem; }
-  .app { padding-block: 1.2rem 2rem; }
-  .network { padding-block: 1.1rem 1.3rem; }
+  .app { padding-block: 1.1rem 1.5rem; }
+  .network { padding-block: 0.9rem 1rem; }
   [data-stage="account"] .network { order: 1; }
   [data-stage="account"] .app { order: 2; }
   [data-stage="account"] .past { order: 3; }
   .past:has(#past:not([hidden])) { padding-top: 1.2rem; }
   .past:has(#past[hidden]) { padding-bottom: 0; }
-  h1 { font-size: 1.75rem; }
+  h1 { font-size: clamp(1.2rem, 6.1vw, 1.75rem); }
   .lead { margin-top: 1rem; font-size: 1.0625rem; }
   .locked { gap: 1.1rem; }
   .amount { font-size: 4.6rem; }
   .amount:has(#amount.long) { font-size: 3.7rem; }
-  .answer { margin-top: 0.9rem; padding-top: 0.9rem; }
+  .answer { margin-top: 0.7rem; padding-top: 0.8rem; }
+  .cases { margin-top: 0.9rem; }
   .cases button { padding: 0.68rem 0.7rem; }
   .cases a { padding-inline: 0.7rem; }
   .cases:has(.chosen) li:not(.chosen) { display: none; }
   .blocks { --app-side: translateY(40svh); }
+  /* Only what the current step needs, so its button and its note fit on the first screen. */
+  [data-step="opening"] :is(.cases, .clock),
+  :is([data-step="opening"], [data-step="choose"]) #act[aria-disabled="true"],
+  [data-step="picked"] #signed { display: none; }
+  .act { gap: 0.7rem; margin-top: 1.1rem; }
   .act .primary { width: 100%; }
   .clock { max-width: none; }
   .limits { grid-template-columns: minmax(0, 1fr); padding-block: 2.2rem; }
