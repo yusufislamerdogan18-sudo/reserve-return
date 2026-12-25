@@ -71,7 +71,7 @@ In under two minutes it opens five accounts on testnet, tries to close all of th
 2. **Wait.** Normal use keeps the closing valid but restarts the 90 days (`minSeqAge`, CAP-21).
 3. **Close.** The closing ([closing.ts](src/core/closing.ts)) places an offer that only fits an account with almost no XLM ([guard.ts](src/core/guard.ts)), removes it, removes the app's trustlines and merges the account. If token crumbs are left, the app first tops them up to exactly 0.01, and the closing sends that 0.01 back, because a payment signed in advance has a fixed amount. If any step fails, the account keeps everything it had.
 
-There is no contract. The app stores three signed transactions per user and runs a regular sweep (`sweepOne`). The user keeps the only key and can cancel every closing with one transaction (`buildOptOut`); while the account holds no XLM, someone else has to pay that fee.
+There is no contract. The app stores six signed transactions per user (three attempts, two versions each) and runs a regular sweep (`sweepOne`). The user keeps the only key and can cancel every closing with one transaction (`buildOptOut`); while the account holds no XLM, someone else has to pay that fee.
 
 ## Limits
 
