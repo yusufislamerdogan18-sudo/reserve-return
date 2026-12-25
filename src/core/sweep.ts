@@ -1,7 +1,7 @@
 import { Horizon, type Keypair, NotFoundError } from "@stellar/stellar-sdk";
 import { nextClosing, prepareSubmission } from "./closing.ts";
 import { explain } from "./explain.ts";
-import { submit, type Submission } from "./network.ts";
+import { latestLedger, submit, type Submission } from "./network.ts";
 import { accountStatus, type AccountView, type Status } from "./status.ts";
 import type { ClosingRecord, Policy } from "./types.ts";
 
@@ -26,6 +26,13 @@ export async function sweepOne(
   if (status.state !== "ready" && !options.force) return { account: record.account, action: "skipped", status };
   const closing = nextClosing(record, BigInt(account.sequence), policy);
   if (!closing) return { account: record.account, action: "out-of-closings" };
+  if (!options.force) {
+    // A merge also needs the ledger the closing's sequence number was planned for to have passed.
+    const ledgersLeft = Number(BigInt(closing.sequence) >> 32n) - await latestLedger(server);
+    if (ledgersLeft >= 0) {
+      return { account: record.account, action: "skipped", status: { state: "waiting", secondsLeft: (ledgersLeft + 1) * 5 } };
+    }
+  }
   const tx = prepareSubmission(closing, keys.sponsor, keys.guardIssuer, policy.networkPassphrase);
   const result = await submit(server, tx);
   if (!result.accepted) result.reason = explain(result.codes, account);

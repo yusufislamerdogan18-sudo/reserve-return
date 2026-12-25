@@ -36,13 +36,13 @@ line(`Waiting ${DEMO_IDLE_SECONDS} seconds of idle time (90 days in real use)...
 await wait(DEMO_IDLE_SECONDS + 5);
 
 line("\nThe app now tries to close all five, skipping its own safety check:");
-const expected = [true, true, false, false, false];
+const expected = ["CLOSED", "CLOSED", "holds 5 TESTUSD", "holds 1 XLM", "not been idle long enough"];
 const evidence = [];
 let failed = false;
 for (const [i, { name, user }] of users.entries()) {
   if (user === active!.user) await app.userSends(user.keys, [Operation.bumpSequence({ bumpTo: "0" })]);
   const outcome = describe(await app.close(user, true));
-  if (outcome.closed !== expected[i]) failed = true;
+  if (!outcome.text.includes(expected[i]!)) failed = true;
   evidence.push({ account: user.keys.publicKey(), case: name, opened: user.openedTx, ...outcome });
   line(`  ${name.padEnd(26)} ${outcome.text}`);
   if (outcome.hash && outcome.closed) line(`  ${"".padEnd(26)} ${link(outcome.hash)}`);

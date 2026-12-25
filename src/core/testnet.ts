@@ -2,11 +2,12 @@ import {
   Account, Asset, Horizon, Keypair, NotFoundError, Operation, type Transaction, TransactionBuilder, type xdr,
 } from "@stellar/stellar-sdk";
 import { signClosings } from "./closing.ts";
-import { fund, hashHex, submit, type Submission, TESTNET } from "./network.ts";
+import { GUARD_ISSUER_FLAGS } from "./guard.ts";
+import { fund, hashHex, latestLedger, submit, type Submission, TESTNET } from "./network.ts";
 import { buildOpening, planOpenedAt } from "./opening.ts";
 import { sweepOne, type SweepResult } from "./sweep.ts";
 import { type ClosingRecord, DEFAULT_DUST, type Policy } from "./types.ts";
-import { verifyClosing } from "./verify.ts";
+import { verifyClosing, verifyOpening } from "./verify.ts";
 
 export interface DemoUser { keys: Keypair; record: ClosingRecord; openedTx: string }
 
@@ -33,31 +34,36 @@ export class DemoApp {
 
   async start(): Promise<void> {
     await Promise.all([this.sponsor, this.guardIssuer, this.dollarIssuer].map((k) => fund(k.publicKey())));
-    // AUTH_REVOCABLE (2) lets the closing delete its own guard offer.
-    await this.mustSend(this.guardIssuer, [Operation.setOptions({ setFlags: 2 })]);
+    await this.mustSend(this.guardIssuer, [Operation.setOptions({ setFlags: GUARD_ISSUER_FLAGS })]);
   }
 
   /**
-   * The user signs the closings and checks them; only then does the sponsor pay for the account.
+   * Each side checks before it commits: the user checks the opening before signing it,
+   * the app checks the signed closings before paying for the account.
    * If the reply to the last opening got lost, that account is used instead of paying for another.
    */
   async openUser(): Promise<DemoUser> {
     const earlier = this.unconfirmed;
     if (earlier && await this.exists(earlier.keys.publicKey())) return this.confirm(earlier);
-    const keys = Keypair.random();
-    const ledger = (await this.server.ledgers().order("desc").limit(1).call()).records[0]!.sequence;
-    const openedAt = planOpenedAt(ledger);
-    const record = signClosings(keys, openedAt, this.policy);
-    for (const xdr of record.closings) {
-      const verdict = verifyClosing(xdr, keys.publicKey(), openedAt, this.policy);
-      if (!verdict.ok) throw new Error(verdict.reason);
+    for (let attempt = 1; ; attempt++) {
+      const keys = Keypair.random();
+      const openedAt = planOpenedAt(await latestLedger(this.server));
+      const opening = buildOpening(await this.load(this.sponsor.publicKey()), keys.publicKey(), openedAt, this.policy);
+      if (!verifyOpening(opening, keys.publicKey(), openedAt, this.policy)) throw new Error("The opening is not what was agreed");
+      const record = signClosings(keys, openedAt, this.policy);
+      for (const xdr of record.closings) {
+        const verdict = verifyClosing(xdr, keys.publicKey(), openedAt, this.policy);
+        if (!verdict.ok) throw new Error(verdict.reason);
+      }
+      opening.sign(this.sponsor, keys);
+      const user = { keys, record, openedTx: hashHex(opening) };
+      this.unconfirmed = user;
+      const answer = await submit(this.server, opening);
+      // Nothing was opened and nothing was paid: plan again with a newer ledger.
+      if (!answer.accepted && answer.codes.transaction === "tx_too_late" && attempt < 3) continue;
+      this.accepted(answer);
+      return this.confirm(user);
     }
-    const opening = buildOpening(await this.load(this.sponsor.publicKey()), keys.publicKey(), openedAt, this.policy);
-    opening.sign(this.sponsor, keys);
-    const user = { keys, record, openedTx: hashHex(opening) };
-    this.unconfirmed = user;
-    this.accepted(await submit(this.server, opening));
-    return this.confirm(user);
   }
 
   sendDollars = (to: string, amount: string) =>

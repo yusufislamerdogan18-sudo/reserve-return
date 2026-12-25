@@ -10,9 +10,9 @@ const report = await sampleSponsor(new Horizon.Server(MAINNET_HORIZON), sponsor)
 console.log(`Mainnet, read-only, ${new Date().toISOString()}`);
 console.log(`Sponsor ${report.sponsor}`);
 console.log(`Locked: ${report.lockedXlm.toLocaleString("en-US")} XLM in ${report.reserves.toLocaleString("en-US")} reserves`);
-console.log(`Random sample of ${report.sampled} accounts it opened:`);
+console.log(`Random sample of ${report.sampled} accounts it pays for:`);
 for (const [kind, count] of Object.entries(report.counts)) {
   console.log(`  ${kind.padEnd(24)} ${String(count).padStart(4)}  ${report.sampled ? Math.round((100 * count) / report.sampled) : 0}%`);
 }
-console.log("Empty means at most 0.01 XLM and exactly zero of everything else, as in a closing.");
+console.log("Empty means at most 0.01 XLM, zero of everything else and no other entries, as in a closing.");
 console.log("An estimate from a sample. Reserve Return cannot free these: it works for accounts opened with it.");

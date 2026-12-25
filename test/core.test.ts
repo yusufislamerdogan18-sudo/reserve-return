@@ -2,7 +2,7 @@ import { Account, Asset, Keypair, Networks, Operation, Transaction, TransactionB
 import { describe, expect, it } from "vitest";
 import {
   classify, DAY, accountStatus, type AccountView, buildClosing, buildOptOut, explain, amountToStroops, DEFAULT_DUST, guardAmount, INT64_MAX,
-  nextClosing, planOpenedAt, buildOpening, type Policy, prepareSubmission, SEQUENCE_GAP, signClosings, stroopsToAmount, verifyClosing,
+  nextClosing, planOpenedAt, buildOpening, type Policy, prepareSubmission, SEQUENCE_GAP, signClosings, stroopsToAmount, verifyClosing, verifyOpening,
 } from "../src/core/index.ts";
 
 const user = Keypair.random(), sponsor = Keypair.random(), guardIssuer = Keypair.random();
@@ -35,6 +35,28 @@ describe("opening", () => {
     const tx = buildOpening(new Account(policy.sponsor, "1"), user.publicKey(), openedAt, policy);
     expect(tx.operations[1]).toMatchObject({ type: "createAccount", startingBalance: "0.0000000" });
     expect(tx.operations.at(-1)).toMatchObject({ type: "bumpSequence", bumpTo: openedAt.toString(), source: user.publicKey() });
+  });
+});
+
+describe("opening, as the user checks it", () => {
+  const sponsorAccount = () => new Account(policy.sponsor, "1");
+  const agreed = () => buildOpening(sponsorAccount(), user.publicKey(), openedAt, policy);
+  it("accepts the agreed opening", () => {
+    expect(verifyOpening(agreed(), user.publicKey(), openedAt, policy)).toBe(true);
+  });
+  it("refuses an opening that also makes the app a signer", () => {
+    const tampered = TransactionBuilder.cloneFrom(agreed())
+      .addOperation(Operation.setOptions({ source: user.publicKey(), signer: { ed25519PublicKey: policy.sponsor, weight: 1 } })).build();
+    expect(verifyOpening(tampered, user.publicKey(), openedAt, policy)).toBe(false);
+  });
+  it("refuses another plan, user or payer", () => {
+    expect(verifyOpening(agreed(), user.publicKey(), openedAt + 1n, policy)).toBe(false);
+    expect(verifyOpening(agreed(), guardIssuer.publicKey(), openedAt, policy)).toBe(false);
+    expect(verifyOpening(agreed(), user.publicKey(), openedAt, { ...policy, sponsor: guardIssuer.publicKey() })).toBe(false);
+  });
+  it("cannot land after the ledger its closings were planned for", () => {
+    const tx = buildOpening(sponsorAccount(), user.publicKey(), planOpenedAt(100), policy);
+    expect(BigInt(tx.ledgerBounds!.maxLedger) << 32n).toBe(planOpenedAt(100));
   });
 });
 
@@ -142,16 +164,25 @@ describe("explain", () => {
 
 describe("report", () => {
   const now = 1_000 * DAY;
-  const base = { id: "G", balances: [{ asset_type: "native", balance: "0.0000000" }] };
+  const payer = policy.sponsor;
+  const base = { id: "G", subentry_count: 0, signers: [{}], balances: [{ asset_type: "native", balance: "0.0000000" }] };
   it("uses the same limits as a closing", () => {
-    const kind = (asset_type: string, balance: string) => classify({ ...base, balances: [{ asset_type, balance }] }, now);
+    const kind = (asset_type: string, balance: string) => classify({ ...base, balances: [{ asset_type, balance }] }, payer, now);
     expect(kind("native", "0.0000001")).toBe("empty and idle");
-    expect(kind("native", "0.0100001")).toBe("holds something");
-    expect(kind("credit_alphanum4", "0.0000001")).toBe("holds something");
+    expect(kind("native", "0.0100001")).toBe("in use");
+    expect(kind("credit_alphanum4", "0.0000001")).toBe("in use");
   });
   it("trusts the user's own last transaction over later changes by others", () => {
     const changed = new Date((now - DAY) * 1000).toISOString();
-    expect(classify({ ...base, sequence_time: String(now - 91 * DAY), last_modified_time: changed }, now)).toBe("empty and idle");
-    expect(classify({ ...base, last_modified_time: changed }, now)).toBe("empty, recently active");
+    expect(classify({ ...base, sequence_time: String(now - 91 * DAY), last_modified_time: changed }, payer, now)).toBe("empty and idle");
+    expect(classify({ ...base, last_modified_time: changed }, payer, now)).toBe("empty, recently active");
+  });
+  it("does not count accounts with entries the sponsor does not pay for", () => {
+    const line = (sponsor?: string) => ({ asset_type: "credit_alphanum4", balance: "0.0000000", sponsor });
+    const kind = (subentry_count: number, ...lines: ReturnType<typeof line>[]) =>
+      classify({ ...base, subentry_count, balances: [...base.balances, ...lines] }, payer, now);
+    expect(kind(1, line(payer))).toBe("empty and idle");
+    expect(kind(1, line())).toBe("in use");
+    expect(kind(2, line(payer))).toBe("in use"); // an offer or data entry
   });
 });

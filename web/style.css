@@ -33,7 +33,7 @@ body {
   overflow-x: clip;
 }
 
-button { font: inherit; color: inherit; }
+button { font: inherit; color: inherit; user-select: none; }
 a { color: inherit; text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
 a:hover { text-decoration-thickness: 2px; }
 :focus-visible { outline: 3px solid var(--c3); outline-offset: 3px; }
@@ -121,7 +121,7 @@ h1 {
 .cases .chosen button { color: inherit; font-weight: 600; }
 
 .act { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.8rem; margin-top: 1.4rem; }
-.act .primary { min-width: 11.5rem; }
+.act .primary { min-width: 15.6rem; }
 .clock { flex: 1 1 16rem; max-width: 24rem; }
 .clock p { line-height: 1.2; }
 .clock b { display: inline-block; min-width: 1.25em; font: 700 1.9rem/1 var(--narrow); font-stretch: condensed; font-variant-numeric: tabular-nums; }
@@ -136,13 +136,16 @@ h1 {
 .locked > div { flex: 1; min-width: 0; }
 .amount, .answer { position: relative; z-index: 1; }
 .amount { flex: none; font: 700 clamp(5.4rem, 20vh - 1rem, 11.5rem)/0.86 var(--narrow); font-stretch: condensed; white-space: nowrap; }
+.amount:has(#amount.long) { font-size: clamp(4.2rem, 15vh - 0.8rem, 8.6rem); }
+.stale .amount, .stale .blocks { opacity: 0.45; }
 .amount small { font-size: 0.24em; margin-left: 0.15em; }
 .source { margin-top: 0.5rem; min-height: 2.8em; font-size: 0.875rem; line-height: 1.4; color: var(--on-light-soft); }
 
-.blocks { display: flex; gap: 4px; height: 2.2rem; }
-.blocks span { flex: 1 1 0; max-width: 3.4rem; border: 1px dashed color-mix(in oklab, var(--c1) 55%, var(--c2)); }
-.blocks span:nth-child(3n):not(:last-child) { margin-right: 6px; }
-.blocks span:has(i) { border: 0; }
+/* The height stays the same however many accounts are open. */
+.blocks { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 10.8rem)); grid-auto-rows: minmax(0, 1fr); gap: 5px 10px; height: 2.2rem; }
+.blocks > span { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; min-height: 0; }
+.blocks span span { min-width: 0; min-height: 0; border: 1px dashed color-mix(in oklab, var(--c1) 55%, var(--c2)); }
+.blocks span span:has(i) { border: 0; }
 .blocks i { display: block; height: 100%; background: var(--c3); border: 2px solid var(--c1); animation: arrive 0.55s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .blocks i.leaving { animation: leave 0.6s cubic-bezier(0.6, 0, 0.8, 0.3) forwards; }
 /* The XLM comes from the app's side and goes back there. */
@@ -179,6 +182,7 @@ h1 {
   border-top: 1px solid var(--line-dark);
 }
 .limits h2 { font: 700 1.6rem/1.1 var(--narrow); font-stretch: condensed; }
+.limits p { margin-top: 0.6rem; }
 .limits ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.1rem 2.5rem; max-width: 60rem; color: var(--on-dark-soft); }
 
 /* ---- Phones and small tablets ---- */
@@ -203,6 +207,7 @@ h1 {
   .lead { margin-top: 1rem; font-size: 1.0625rem; }
   .locked { gap: 1.1rem; }
   .amount { font-size: 4.6rem; }
+  .amount:has(#amount.long) { font-size: 3.7rem; }
   .answer { margin-top: 0.9rem; padding-top: 0.9rem; }
   .cases button { padding: 0.68rem 0.7rem; }
   .cases a { padding-inline: 0.7rem; }

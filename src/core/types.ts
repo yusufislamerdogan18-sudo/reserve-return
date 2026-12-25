@@ -8,7 +8,7 @@ export interface Policy {
   networkPassphrase: string;
   /** Account that pays the user's reserves and gets them back. */
   sponsor: string;
-  /** Issuer of the throwaway guard token. Needs the AUTH_REVOCABLE flag. */
+  /** Issuer of the throwaway guard token. Needs `GUARD_ISSUER_FLAGS`. */
   guardIssuer: string;
   /** Trustlines the app opens for the user (for example USDC). */
   assets: Asset[];

@@ -34,6 +34,7 @@ export function buildClosing(user: string, openedAt: bigint, n: number, policy: 
     // 1. Guard: fails with op_line_full if the account holds more XLM than the dust limit.
     .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: user, source: policy.sponsor }))
     .addOperation(Operation.changeTrust({ asset: guard }))
+    .addOperation(Operation.setTrustLineFlags({ trustor: user, asset: guard, flags: { authorized: true }, source }))
     .addOperation(Operation.payment({ destination: user, asset: guard, amount, source }))
     .addOperation(Operation.manageSellOffer({
       selling: guard, buying: Asset.native(), amount, price: { n: 1, d: 1 },
@@ -46,7 +47,7 @@ export function buildClosing(user: string, openedAt: bigint, n: number, policy: 
     .addOperation(Operation.changeTrust({ asset: guard, limit: "0" }));
   // 3. A trustline with a balance cannot be removed: op_invalid_limit.
   for (const asset of policy.assets) builder.addOperation(Operation.changeTrust({ asset, limit: "0" }));
-  // 4. Any other entry blocks the merge: op_has_sub_entries.
+  // 4. Any other trustline, offer or data entry blocks the merge: op_has_sub_entries.
   return builder.addOperation(Operation.accountMerge({ destination: policy.sponsor })).build();
 }
 

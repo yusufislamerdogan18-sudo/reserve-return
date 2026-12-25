@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Reserve Return, live on Stellar testnet</title>
-  <meta name="description" content="Wallet apps get back the XLM they lock for new users who never show up, and the Stellar network refuses if the account is in use.">
+  <meta name="description" content="Wallet apps get back the XLM they lock for new users who never show up. The Stellar network refuses if the account holds a token or more than 0.01 XLM, or was used recently.">
   <meta name="theme-color" content="#12352c">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%2312352c' d='M0 0h32v32H0z'/%3E%3Cpath fill='%23a98cff' d='M5 10h6v12H5zm8 0h6v12h-6zm8 0h6v12h-6z'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./style.css">
@@ -18,7 +18,7 @@
       <section class="app" aria-label="The wallet app">
         <div id="intro">
           <h1>Get back the XLM you lock for users who never show up.</h1>
-          <p class="lead">Your wallet app locks about 1.5 XLM to open a Stellar account for each new user. If the account stays empty and idle, Reserve Return closes it and you can spend that XLM again. If it is in use, the Stellar network refuses.</p>
+          <p class="lead">Your wallet app locks about 1.5 XLM to open a Stellar account for each new user. If the account stays empty and idle, Reserve Return closes it and you can spend that XLM again. The Stellar network refuses if the account holds a token or more than 0.01 XLM, or was used recently. <a href="#limits">What the network does not see</a></p>
           <button id="open" class="primary" type="button">Open account</button>
           <p id="open-note" class="note"></p>
           <noscript><p class="note">This demo sends real testnet transactions from your browser, so it needs JavaScript.</p></noscript>
@@ -26,23 +26,25 @@
 
         <div id="account" hidden>
           <h1 id="title" tabindex="-1"></h1>
-          <p id="opened" class="opened"><span></span> <a target="_blank" rel="noreferrer" hidden>View transaction</a></p>
+          <p id="opened" class="opened"><span></span> <a target="_blank" rel="noreferrer" hidden>View opening</a></p>
           <ul id="cases" class="cases"></ul>
           <div class="act">
             <button id="act" class="primary" type="button"></button>
             <div id="clock" class="clock">
               <p><b id="seconds"></b> <span id="clock-label"></span></p>
               <div class="track" aria-hidden="true"><i id="bar"></i></div>
-              <p class="scale">60 seconds here, 90 days in real use</p>
+              <p id="scale" class="scale"></p>
             </div>
           </div>
-          <p class="note"><span id="act-note"></span> <button id="skip" class="plain" type="button" hidden>Open another account</button></p>
+          <p class="note"><span id="act-note"></span>
+            <button id="early" class="plain" type="button" hidden>Try now, before the time is up</button>
+            <button id="skip" class="plain" type="button" hidden>Open another account</button></p>
         </div>
       </section>
 
       <section class="network" aria-label="The Stellar network">
-        <h2 class="label">XLM the app has locked</h2>
-        <div class="locked">
+        <h2 id="locked-label" class="label">XLM the app has locked</h2>
+        <div id="locked" class="locked">
           <p class="amount"><span id="amount">0</span><small> XLM</small></p>
           <div>
             <div id="blocks" class="blocks" aria-hidden="true"></div>
@@ -67,8 +69,11 @@
       </section>
     </div>
 
-    <section class="limits">
-      <h2>What this does not do</h2>
+    <section id="limits" class="limits">
+      <div>
+        <h2>What this does not do</h2>
+        <p><a href="https://github.com/yusufislamerdogan18-sudo/reserve-return" target="_blank" rel="noreferrer">Source code</a></p>
+      </div>
       <ul>
         <li>It does not free XLM that is already locked. It works for accounts opened with it.</li>
         <li>The network does not look at Soroban tokens, contract positions or claimable balances in this transaction. An app that uses them must check them first.</li>

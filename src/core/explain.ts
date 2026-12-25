@@ -25,7 +25,8 @@ export function explain(codes: ResultCodes, account?: AccountView): string {
       ? `The account holds ${trim(token.balance)} ${token.asset_code ?? "pool shares"}`
       : "The app's trustline is gone from the account";
   }
-  if (ops.includes("op_has_sub_entries")) return "The account has other assets, offers or signers";
+  if (ops.includes("op_has_sub_entries")) return "The account has other assets, offers or data";
+  if (ops.includes("op_seq_num_too_far")) return "The account is too new: Stellar closes it only a few ledgers after opening";
   switch (codes.inner_transaction ?? codes.transaction) {
     case "tx_bad_minseq_age_or_gap": return "The account has not been idle long enough";
     case "tx_bad_auth": return "The transaction was changed after the user signed it";

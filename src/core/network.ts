@@ -29,6 +29,9 @@ export async function submit(server: Horizon.Server, tx: Transaction | FeeBumpTr
   }
 }
 
+export const latestLedger = async (server: Horizon.Server): Promise<number> =>
+  (await server.ledgers().order("desc").limit(1).call()).records[0]!.sequence;
+
 export async function fund(address: string): Promise<void> {
   const response = await fetch(`${TESTNET.friendbot}?addr=${encodeURIComponent(address)}`);
   if (!response.ok) throw new Error(`Friendbot answered ${response.status}`);

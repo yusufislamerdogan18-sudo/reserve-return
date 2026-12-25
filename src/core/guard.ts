@@ -9,6 +9,12 @@
  * zero limit would let one such payment block a closing forever.
  */
 export const INT64_MAX = 9223372036854775807n;
+/**
+ * Flags the guard issuer needs before its first use: AUTH_REQUIRED (1) + AUTH_REVOCABLE (2).
+ * Required: nobody else can hold the token, so nobody can trade against the guard
+ * offer and break the closings. Revocable: the closing can delete its own offer.
+ */
+export const GUARD_ISSUER_FLAGS = 3;
 const STROOPS_PER_UNIT = 10_000_000n;
 
 export function guardAmount(dustStroops: bigint): string {

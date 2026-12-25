@@ -1,8 +1,8 @@
 import { Operation, type Transaction, TransactionBuilder, type Account } from "@stellar/stellar-sdk";
 import type { Policy } from "./types.ts";
 
-/** Ledgers (about 5 seconds each) the opening may take before its closings no longer fit. */
-const OPENING_LEDGERS = 8;
+/** Ledgers (about 5 seconds each) the opening may take. Stellar cannot close the account before they pass. */
+const OPENING_LEDGERS = 4;
 
 /**
  * Picks the sequence number the new account will have. Knowing it in advance
@@ -16,6 +16,8 @@ export const planOpenedAt = (latestLedger: number): bigint => BigInt(latestLedge
  *
  * The final BumpSequence sets the planned sequence number and starts the idle
  * clock: the network treats an account that never sent a transaction as idle.
+ * The ledger limit makes a late opening fail instead of leaving an account
+ * whose closings do not fit.
  */
 export function buildOpening(sponsorAccount: Account, user: string, openedAt: bigint, policy: Policy): Transaction {
   const builder = new TransactionBuilder(sponsorAccount, {
@@ -31,5 +33,6 @@ export function buildOpening(sponsorAccount: Account, user: string, openedAt: bi
     .addOperation(Operation.endSponsoringFutureReserves({ source: user }))
     .addOperation(Operation.bumpSequence({ bumpTo: openedAt.toString(), source: user }))
     .setTimeout(30)
+    .setLedgerbounds(0, Number(openedAt >> 32n))
     .build();
 }
