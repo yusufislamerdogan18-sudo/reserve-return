@@ -2,14 +2,14 @@ import { Account, Asset, Keypair, Networks, Operation, Transaction, TransactionB
 import { describe, expect, it } from "vitest";
 import {
   classify, DAY, accountStatus, type AccountView, buildClosing, buildOptOut, explain, amountToStroops, DEFAULT_DUST, guardAmount, INT64_MAX,
-  nextClosing, planOpenedAt, buildOpening, type Policy, prepareSubmission, SEQUENCE_GAP, signClosings, stroopsToAmount, verifyClosing, verifyOpening,
+  nextClosing, planOpenedAt, buildOpening, type Policy, prepareSubmission, SEQUENCE_GAP, signClosings, stroopsToAmount, verifyClosing, verifyOpening, crumbTopUps, problemWith,
 } from "../src/core/index.ts";
 
 const user = Keypair.random(), sponsor = Keypair.random(), guardIssuer = Keypair.random();
 const usd = new Asset("USD", Keypair.random().publicKey());
 const policy: Policy = {
   networkPassphrase: Networks.TESTNET, sponsor: sponsor.publicKey(), guardIssuer: guardIssuer.publicKey(),
-  assets: [usd], idleSeconds: 90 * 86400, dustStroops: DEFAULT_DUST,
+  tokens: [{ asset: usd, dust: DEFAULT_DUST }], idleSeconds: 90 * 86400, dustStroops: DEFAULT_DUST,
 };
 const openedAt = 5_000_000_000n;
 
@@ -89,21 +89,46 @@ describe("closing", () => {
     const op = buildOptOut(new Account(user.publicKey(), openedAt.toString()), record, policy).operations[0] as Operation.BumpSequence;
     expect(nextClosing(record, BigInt(op.bumpTo), policy)).toBeUndefined();
   });
+  it("signs a second kind for token crumbs that uses the same sequence numbers", () => {
+    const record = signClosings(user, openedAt, policy);
+    const plain = nextClosing(record, openedAt, policy)!, crumbs = nextClosing(record, openedAt, policy, true)!;
+    expect(crumbs.sequence).toBe(plain.sequence);
+    const payments = (tx: Transaction) => tx.operations.filter((op) => op.type === "payment" && op.asset.getCode() === "USD");
+    expect(payments(plain)).toHaveLength(0);
+    expect(payments(crumbs)).toMatchObject([{ destination: policy.sponsor, amount: "0.0100000" }]);
+  });
   it("rejects closing number 0", () => expect(() => buildClosing(user.publicKey(), openedAt, 0, policy)).toThrow());
 });
 
 describe("verifyClosing", () => {
-  const check = (tx: Transaction, p = policy) => verifyClosing(tx.toXDR(), user.publicKey(), openedAt, p);
+  const check = (tx: Transaction, signer = user) => {
+    tx.sign(signer);
+    return verifyClosing(tx.toXDR(), user.publicKey(), openedAt, policy);
+  };
   it("accepts what the policy promises", () => {
-    expect(check(buildClosing(user.publicKey(), openedAt, 3, policy))).toEqual({ ok: true, closing: 3 });
+    expect(check(buildClosing(user.publicKey(), openedAt, 3, policy))).toEqual({ ok: true, closing: 3, crumbs: false });
+    expect(check(buildClosing(user.publicKey(), openedAt, 3, policy, true))).toEqual({ ok: true, closing: 3, crumbs: true });
   });
   it.each<[string, Policy]>([
     ["another destination", { ...policy, sponsor: Keypair.random().publicKey() }],
     ["a shorter idle time", { ...policy, idleSeconds: 60 }],
     ["a higher dust limit", { ...policy, dustStroops: 9_000_000n }],
-    ["another asset list", { ...policy, assets: [] }],
+    ["another token list", { ...policy, tokens: [] }],
+    ["a higher token limit", { ...policy, tokens: [{ asset: usd, dust: 50_000_000n }] }],
   ])("refuses %s", (_, other) => {
-    expect(check(buildClosing(user.publicKey(), openedAt, 1, other)).ok).toBe(false);
+    expect(check(buildClosing(user.publicKey(), openedAt, 1, other, true))).toMatchObject({ ok: false, reason: expect.stringContaining("other than the agreed") });
+  });
+  it("refuses a closing somebody else signed", () => {
+    expect(check(buildClosing(user.publicKey(), openedAt, 1, policy), sponsor)).toMatchObject({ ok: false, reason: expect.stringContaining("did not sign") });
+  });
+  it("finds what is wrong with a whole record before the app pays", () => {
+    const record = signClosings(user, openedAt, policy);
+    expect(problemWith(record, policy)).toBeUndefined();
+    expect(problemWith({ ...record, crumbClosings: [] }, policy)).toContain("missing");
+    expect(problemWith({ ...record, closings: [...record.closings].reverse() }, policy)).toContain("order");
+    expect(problemWith({ ...record, crumbClosings: record.closings }, policy)).toContain("order");
+    const strict = { ...policy, tokens: [{ asset: usd, dust: 0n }] };
+    expect(problemWith(signClosings(user, openedAt, strict), strict)).toBeUndefined();
   });
   it("refuses an extra operation", () => {
     const tx = new TransactionBuilder(new Account(user.publicKey(), (openedAt + SEQUENCE_GAP - 1n).toString()), {
@@ -118,21 +143,28 @@ describe("verifyClosing", () => {
 });
 
 describe("accountStatus", () => {
-  const rules = { trustlines: 1, idleSeconds: 60, dustStroops: DEFAULT_DUST };
+  const rules = { ...policy, idleSeconds: 60 };
+  const balance = (code: string | undefined, amount: string, issuer = usd.getIssuer()) => code
+    ? { asset_type: "credit_alphanum4", asset_code: code, asset_issuer: issuer, balance: amount } : { asset_type: "native", balance: amount };
   const view = (over: Partial<AccountView> = {}): AccountView => ({
-    sequence: "1", sequence_time: "1000", subentry_count: 1,
-    balances: [{ asset_type: "credit_alphanum4", asset_code: "USD", balance: "0.0000000" }, { asset_type: "native", balance: "0.0000000" }],
-    ...over,
+    sequence: "1", sequence_time: "1000", subentry_count: 1, balances: [balance("USD", "0.0000000"), balance(undefined, "0.0000000")], ...over,
   });
   it("is ready exactly when the idle time has passed", () => {
     expect(accountStatus(view(), rules, 1059)).toEqual({ state: "waiting", secondsLeft: 1 });
-    expect(accountStatus(view(), rules, 1060)).toEqual({ state: "ready" });
+    expect(accountStatus(view(), rules, 1060)).toEqual({ state: "ready", crumbs: false });
   });
-  it("allows XLM up to the dust limit and no token balance at all", () => {
-    const holding = (asset_type: string, balance: string) => accountStatus(view({ balances: [{ asset_type, balance }] }), rules, 9999).state;
-    expect(holding("native", "0.0100000")).toBe("ready");
-    expect(holding("native", "0.0100001")).toBe("in-use");
-    expect(holding("credit_alphanum4", "0.0000001")).toBe("in-use");
+  it("allows XLM and the app's own tokens up to their dust limits", () => {
+    const holding = (...held: ReturnType<typeof balance>[]) => accountStatus(view({ balances: held }), rules, 9999);
+    expect(holding(balance(undefined, "0.0100000"))).toEqual({ state: "ready", crumbs: false });
+    expect(holding(balance(undefined, "0.0100001")).state).toBe("in-use");
+    expect(holding(balance("USD", "0.0100000"))).toEqual({ state: "ready", crumbs: true });
+    expect(holding(balance("USD", "0.0100001")).state).toBe("in-use");
+    expect(holding(balance("USD", "0.0000001", policy.sponsor)).state).toBe("in-use"); // same code, another issuer
+  });
+  it("tops crumbs up to exactly the limit", () => {
+    const left = (amount: string) => crumbTopUps(view({ balances: [balance("USD", amount)] }), rules).map((t) => t.stroops);
+    expect(left("0.0000001")).toEqual([99_999n]);
+    expect(left("0.0100000")).toEqual([]);
   });
   it("counts an unexpected or missing entry as in use", () => {
     expect(accountStatus(view({ subentry_count: 2 }), rules, 9999).state).toBe("in-use");
@@ -170,7 +202,7 @@ describe("report", () => {
     const kind = (asset_type: string, balance: string) => classify({ ...base, balances: [{ asset_type, balance }] }, payer, now);
     expect(kind("native", "0.0000001")).toBe("empty and idle");
     expect(kind("native", "0.0100001")).toBe("in use");
-    expect(kind("credit_alphanum4", "0.0000001")).toBe("in use");
+    expect(kind("credit_alphanum4", "0.0100001")).toBe("in use");
   });
   it("trusts the user's own last transaction over later changes by others", () => {
     const changed = new Date((now - DAY) * 1000).toISOString();
@@ -182,6 +214,7 @@ describe("report", () => {
     const kind = (subentry_count: number, ...lines: ReturnType<typeof line>[]) =>
       classify({ ...base, subentry_count, balances: [...base.balances, ...lines] }, payer, now);
     expect(kind(1, line(payer))).toBe("empty and idle");
+    expect(kind(1, { ...line(payer), balance: "0.0075668" })).toBe("idle, token crumbs only");
     expect(kind(1, line())).toBe("in use");
     expect(kind(2, line(payer))).toBe("in use"); // an offer or data entry
   });

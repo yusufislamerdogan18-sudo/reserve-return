@@ -1,8 +1,9 @@
-import { Horizon, type Keypair, NotFoundError } from "@stellar/stellar-sdk";
+import { Horizon, type Keypair, NotFoundError, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import { nextClosing, prepareSubmission } from "./closing.ts";
 import { explain } from "./explain.ts";
+import { stroopsToAmount } from "./guard.ts";
 import { latestLedger, submit, type Submission } from "./network.ts";
-import { accountStatus, type AccountView, type Status } from "./status.ts";
+import { accountStatus, type AccountView, crumbTopUps, hasCrumbs, type Status } from "./status.ts";
 import type { ClosingRecord, Policy } from "./types.ts";
 
 export type SweepResult =
@@ -22,9 +23,10 @@ export async function sweepOne(
     if (error instanceof NotFoundError) return { account: record.account, action: "gone" };
     throw error;
   }
-  const status = accountStatus(account, { ...policy, trustlines: policy.assets.length }, Math.floor(Date.now() / 1000));
+  const status = accountStatus(account, policy, Math.floor(Date.now() / 1000));
   if (status.state !== "ready" && !options.force) return { account: record.account, action: "skipped", status };
-  const closing = nextClosing(record, BigInt(account.sequence), policy);
+  const crumbs = hasCrumbs(account, policy);
+  const closing = nextClosing(record, BigInt(account.sequence), policy, crumbs);
   if (!closing) return { account: record.account, action: "out-of-closings" };
   if (!options.force) {
     // A merge also needs the ledger the closing's sequence number was planned for to have passed.
@@ -33,8 +35,30 @@ export async function sweepOne(
       return { account: record.account, action: "skipped", status: { state: "waiting", secondsLeft: (ledgersLeft + 1) * 5 } };
     }
   }
+  if (crumbs) {
+    const refused = await topUp(server, account, record.account, policy, keys.sponsor);
+    if (refused) return { account: record.account, action: "skipped", status: { state: "in-use", reason: `has token crumbs, and the app could not add to them: ${refused}` } };
+  }
   const tx = prepareSubmission(closing, keys.sponsor, keys.guardIssuer, policy.networkPassphrase);
   const result = await submit(server, tx);
   if (!result.accepted) result.reason = explain(result.codes, account);
   return { account: record.account, action: "submitted", result };
+}
+
+/** Brings token crumbs up to the exact amount the crumb closing sends back. Returns the reason if the network refuses. */
+async function topUp(
+  server: Horizon.Server, account: AccountView, address: string, policy: Policy, sponsor: Keypair,
+): Promise<string | undefined> {
+  const missing = crumbTopUps(account, policy);
+  if (!missing.length) return undefined;
+  const builder = new TransactionBuilder(await server.loadAccount(sponsor.publicKey()), {
+    fee: "10000", networkPassphrase: policy.networkPassphrase,
+  }).setTimeout(60);
+  for (const { asset, stroops } of missing) {
+    builder.addOperation(Operation.payment({ destination: address, asset, amount: stroopsToAmount(stroops) }));
+  }
+  const tx = builder.build();
+  tx.sign(sponsor);
+  const answer = await submit(server, tx);
+  return answer.accepted ? undefined : JSON.stringify(answer.codes);
 }

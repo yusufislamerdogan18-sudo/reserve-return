@@ -15,6 +15,9 @@ export type Submission =
 export const hashHex = (tx: Transaction | FeeBumpTransaction): string =>
   Array.from(tx.hash(), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
+/** The network turned the transaction away for reasons that say nothing about the account. */
+const NOT_AN_ANSWER = ["tx_insufficient_fee", "tx_internal_error"];
+
 /** Submits and returns the network's answer. Only a real refusal becomes `accepted: false`. */
 export async function submit(server: Horizon.Server, tx: Transaction | FeeBumpTransaction): Promise<Submission> {
   const hash = hashHex(tx);
@@ -25,6 +28,7 @@ export async function submit(server: Horizon.Server, tx: Transaction | FeeBumpTr
     const codes = (error as { response?: { data?: { extras?: { result_codes?: ResultCodes } } } })
       .response?.data?.extras?.result_codes;
     if (!codes) throw error; // timeout or outage: the outcome is unknown, do not call it a refusal
+    if (NOT_AN_ANSWER.includes(codes.transaction ?? "")) throw new Error(`The network is busy (${codes.transaction})`, { cause: error });
     return { accepted: false, hash, reason: explain(codes), codes };
   }
 }

@@ -3,11 +3,12 @@ import {
 } from "@stellar/stellar-sdk";
 import { signClosings } from "./closing.ts";
 import { GUARD_ISSUER_FLAGS } from "./guard.ts";
+import { checkGuardIssuer } from "./guard-issuer.ts";
 import { fund, hashHex, latestLedger, submit, type Submission, TESTNET } from "./network.ts";
 import { buildOpening, planOpenedAt } from "./opening.ts";
 import { sweepOne, type SweepResult } from "./sweep.ts";
 import { type ClosingRecord, DEFAULT_DUST, type Policy } from "./types.ts";
-import { verifyClosing, verifyOpening } from "./verify.ts";
+import { problemWith, verifyOpening } from "./verify.ts";
 
 export interface DemoUser { keys: Keypair; record: ClosingRecord; openedTx: string }
 
@@ -28,13 +29,18 @@ export class DemoApp {
   constructor(idleSeconds = DEMO_IDLE_SECONDS) {
     this.policy = {
       networkPassphrase: TESTNET.passphrase, sponsor: this.sponsor.publicKey(),
-      guardIssuer: this.guardIssuer.publicKey(), assets: [this.dollar], idleSeconds, dustStroops: DEFAULT_DUST,
+      guardIssuer: this.guardIssuer.publicKey(), tokens: [{ asset: this.dollar, dust: DEFAULT_DUST }], idleSeconds, dustStroops: DEFAULT_DUST,
     };
   }
 
   async start(): Promise<void> {
     await Promise.all([this.sponsor, this.guardIssuer, this.dollarIssuer].map((k) => fund(k.publicKey())));
-    await this.mustSend(this.guardIssuer, [Operation.setOptions({ setFlags: GUARD_ISSUER_FLAGS })]);
+    await this.mustSend(this.sponsor, [
+      Operation.setOptions({ source: this.guardIssuer.publicKey(), setFlags: GUARD_ISSUER_FLAGS }),
+      Operation.changeTrust({ asset: this.dollar }), // the app needs a little of the token to close accounts with crumbs
+      Operation.payment({ source: this.dollarIssuer.publicKey(), destination: this.sponsor.publicKey(), asset: this.dollar, amount: "1" }),
+    ], this.guardIssuer, this.dollarIssuer);
+    await checkGuardIssuer(this.server, this.policy);
   }
 
   /**
@@ -51,10 +57,8 @@ export class DemoApp {
       const opening = buildOpening(await this.load(this.sponsor.publicKey()), keys.publicKey(), openedAt, this.policy);
       if (!verifyOpening(opening, keys.publicKey(), openedAt, this.policy)) throw new Error("The opening is not what was agreed");
       const record = signClosings(keys, openedAt, this.policy);
-      for (const xdr of record.closings) {
-        const verdict = verifyClosing(xdr, keys.publicKey(), openedAt, this.policy);
-        if (!verdict.ok) throw new Error(verdict.reason);
-      }
+      const problem = problemWith(record, this.policy);
+      if (problem) throw new Error(problem);
       opening.sign(this.sponsor, keys);
       const user = { keys, record, openedTx: hashHex(opening) };
       this.unconfirmed = user;
@@ -125,9 +129,9 @@ export class DemoApp {
     return new Account(address, (await this.server.loadAccount(address)).sequenceNumber());
   }
 
-  private async mustSend(source: Keypair, operations: xdr.Operation[]): Promise<string> {
+  private async mustSend(source: Keypair, operations: xdr.Operation[], ...alsoSign: Keypair[]): Promise<string> {
     const tx = this.transaction(await this.load(source.publicKey()), operations, "10000");
-    tx.sign(source);
+    tx.sign(source, ...alsoSign);
     return this.accepted(await submit(this.server, tx));
   }
 

@@ -1,7 +1,7 @@
 {
   "name": "reserve-return",
   "version": "0.1.0",
-  "description": "Wallet apps get back the XLM they lock for new users who never show up. The Stellar network refuses if the account holds a token or more than 0.01 XLM, or was used recently.",
+  "description": "Wallet apps get back the XLM they lock for new users who never show up. The Stellar network refuses if the account holds more than 0.01 XLM or 0.01 of a dollar token, or was used recently.",
   "type": "module",
   "license": "MIT",
   "engines": {

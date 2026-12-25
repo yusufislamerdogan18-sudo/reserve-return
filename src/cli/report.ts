@@ -14,5 +14,5 @@ console.log(`Random sample of ${report.sampled} accounts it pays for:`);
 for (const [kind, count] of Object.entries(report.counts)) {
   console.log(`  ${kind.padEnd(24)} ${String(count).padStart(4)}  ${report.sampled ? Math.round((100 * count) / report.sampled) : 0}%`);
 }
-console.log("Empty means at most 0.01 XLM, zero of everything else and no other entries, as in a closing.");
+console.log("Empty: at most 0.01 XLM, no tokens, no other entries. Crumbs: at most 0.01 of a token as well.");
 console.log("An estimate from a sample. Reserve Return cannot free these: it works for accounts opened with it.");

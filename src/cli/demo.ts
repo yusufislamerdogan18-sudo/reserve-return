@@ -19,7 +19,7 @@ const app = new DemoApp();
 await app.start();
 line(`Wallet app (sponsor): ${TESTNET.explorer}/account/${app.sponsor.publicKey()}`);
 
-const names = ["never used", "got 0.0000001 XLM spam", "holds 5 test dollars", "holds 1 XLM", "used a moment ago"] as const;
+const names = ["never used", "got XLM and token spam", "holds 5 test dollars", "holds 1 XLM", "used a moment ago"] as const;
 const users = [];
 for (const name of names) {
   users.push({ name, user: await app.openUser() });
@@ -29,6 +29,7 @@ const [, spammed, dollars, xlm, active] = users;
 await app.sendDollars(dollars!.user.keys.publicKey(), "5");
 await app.sendXlm(xlm!.user.keys.publicKey(), "1");
 await app.sendXlm(spammed!.user.keys.publicKey(), "0.0000001");
+await app.sendDollars(spammed!.user.keys.publicKey(), "0.0000001");
 
 const before = await app.lockedXlm();
 line(`\nXLM the app has locked for these users: ${before}`);

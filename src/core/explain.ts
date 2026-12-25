@@ -18,6 +18,7 @@ export function explain(codes: ResultCodes, account?: AccountView): string {
     const xlm = account?.balances.find((b) => b.asset_type === "native");
     return `The account holds ${xlm ? `${trim(xlm.balance)} XLM, more than` : "XLM above"} the dust limit`;
   }
+  if (ops.includes("op_underfunded")) return "A token balance changed while the app was closing the account";
   if (ops.includes("op_invalid_limit")) {
     if (!account) return "The account holds a token balance, or its trustline is gone";
     const token = account.balances.find((b) => b.asset_type !== "native" && Number(b.balance) > 0);

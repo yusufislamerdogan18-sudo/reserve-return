@@ -26,7 +26,7 @@ export function buildOpening(sponsorAccount: Account, user: string, openedAt: bi
   })
     .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: user }))
     .addOperation(Operation.createAccount({ destination: user, startingBalance: "0" }));
-  for (const asset of policy.assets) {
+  for (const { asset } of policy.tokens) {
     builder.addOperation(Operation.changeTrust({ asset, source: user }));
   }
   return builder

@@ -1,7 +1,7 @@
 import {
   Account, Asset, type FeeBumpTransaction, type Keypair, Operation, type Transaction, TransactionBuilder,
 } from "@stellar/stellar-sdk";
-import { guardAmount } from "./guard.ts";
+import { guardAmount, stroopsToAmount } from "./guard.ts";
 import type { ClosingRecord, Policy } from "./types.ts";
 
 /** Room left for the user's own transactions between two closings. */
@@ -16,8 +16,12 @@ export const guardAsset = (policy: Policy): Asset => new Asset("GUARD", policy.g
  *
  * It is valid while the account's sequence is at least `openedAt`, so ordinary
  * use does not break it, and only after `idleSeconds` without a user transaction.
+ *
+ * With `crumbs` it first pays each token's dust limit to the sponsor. A payment has a fixed
+ * amount, so the app tops the balance up to exactly that limit beforehand. An account
+ * that holds more than the limit still has a balance after the payment and stays open.
  */
-export function buildClosing(user: string, openedAt: bigint, n: number, policy: Policy): Transaction {
+export function buildClosing(user: string, openedAt: bigint, n: number, policy: Policy, crumbs = false): Transaction {
   if (!Number.isInteger(n) || n < 1) throw new Error("Closing number starts at 1");
   const guard = guardAsset(policy);
   const amount = guardAmount(policy.dustStroops);
@@ -46,7 +50,12 @@ export function buildClosing(user: string, openedAt: bigint, n: number, policy: 
     .addOperation(Operation.payment({ destination: policy.guardIssuer, asset: guard, amount }))
     .addOperation(Operation.changeTrust({ asset: guard, limit: "0" }));
   // 3. A trustline with a balance cannot be removed: op_invalid_limit.
-  for (const asset of policy.assets) builder.addOperation(Operation.changeTrust({ asset, limit: "0" }));
+  for (const { asset, dust } of policy.tokens) {
+    if (crumbs && dust > 0n) {
+      builder.addOperation(Operation.payment({ destination: policy.sponsor, asset, amount: stroopsToAmount(dust) }));
+    }
+    builder.addOperation(Operation.changeTrust({ asset, limit: "0" }));
+  }
   // 4. Any other trustline, offer or data entry blocks the merge: op_has_sub_entries.
   return builder.addOperation(Operation.accountMerge({ destination: policy.sponsor })).build();
 }
@@ -55,17 +64,17 @@ export function buildClosing(user: string, openedAt: bigint, n: number, policy: 
 export function signClosings(
   user: Keypair, openedAt: bigint, policy: Policy, count = DEFAULT_CLOSINGS,
 ): ClosingRecord {
-  const closings = Array.from({ length: count }, (_, i) => {
-    const tx = buildClosing(user.publicKey(), openedAt, i + 1, policy);
+  const sign = (crumbs: boolean) => Array.from({ length: count }, (_, i) => {
+    const tx = buildClosing(user.publicKey(), openedAt, i + 1, policy, crumbs);
     tx.sign(user);
     return tx.toXDR();
   });
-  return { account: user.publicKey(), openedAt: openedAt.toString(), closings };
+  return { account: user.publicKey(), openedAt: openedAt.toString(), closings: sign(false), crumbClosings: sign(true) };
 }
 
 /** The first signed closing the account's current sequence has not passed. */
-export function nextClosing(record: ClosingRecord, sequence: bigint, policy: Policy): Transaction | undefined {
-  return record.closings
+export function nextClosing(record: ClosingRecord, sequence: bigint, policy: Policy, crumbs = false): Transaction | undefined {
+  return (crumbs ? record.crumbClosings : record.closings)
     .map((xdr) => TransactionBuilder.fromXDR(xdr, policy.networkPassphrase) as Transaction)
     .find((tx) => BigInt(tx.sequence) > sequence);
 }

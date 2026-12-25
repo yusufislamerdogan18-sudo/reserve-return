@@ -2,6 +2,7 @@ export * from "./types.ts";
 export * from "./guard.ts";
 export * from "./opening.ts";
 export * from "./closing.ts";
+export * from "./guard-issuer.ts";
 export * from "./verify.ts";
 export * from "./status.ts";
 export * from "./explain.ts";

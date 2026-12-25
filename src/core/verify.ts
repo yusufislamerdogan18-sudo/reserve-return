@@ -1,10 +1,10 @@
-import { Account, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Account, Keypair, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { buildClosing, SEQUENCE_GAP } from "./closing.ts";
 import { hashHex } from "./network.ts";
 import { buildOpening } from "./opening.ts";
-import type { Policy } from "./types.ts";
+import type { ClosingRecord, Policy } from "./types.ts";
 
-export type Verdict = { ok: true; closing: number } | { ok: false; reason: string };
+export type Verdict = { ok: true; closing: number; crumbs: boolean } | { ok: false; reason: string };
 
 const operationsOf = (tx: Transaction): string => {
   const envelope = tx.toEnvelope();
@@ -40,8 +40,23 @@ export function verifyClosing(xdr: string, user: string, openedAt: bigint, polic
   const offset = BigInt(tx.sequence) - openedAt;
   if (offset <= 0n || offset % SEQUENCE_GAP !== 0n) return { ok: false, reason: "Unexpected sequence number" };
   const n = Number(offset / SEQUENCE_GAP);
-  const expected = buildClosing(user, openedAt, n, policy);
-  return hashHex(expected) === hashHex(tx)
-    ? { ok: true, closing: n }
-    : { ok: false, reason: "Transaction does more, less or something other than the agreed closing" };
+  const crumbs = [false, true].find((c) => hashHex(buildClosing(user, openedAt, n, policy, c)) === hashHex(tx));
+  if (crumbs === undefined) return { ok: false, reason: "Transaction does more, less or something other than the agreed closing" };
+  if (!tx.signatures.some((s) => Keypair.fromPublicKey(user).verify(tx.hash(), s.signature))) {
+    return { ok: false, reason: "The user did not sign this closing" };
+  }
+  return { ok: true, closing: n, crumbs };
+}
+
+/** App side: are all closings there, in order, for both kinds of account? Returns what is wrong, if anything. */
+export function problemWith(record: ClosingRecord, policy: Policy): string | undefined {
+  if (!record.closings.length || record.closings.length !== record.crumbClosings.length) return "Closings are missing";
+  for (const [crumbs, list] of [[false, record.closings], [true, record.crumbClosings]] as const) {
+    for (const [i, xdr] of list.entries()) {
+      const verdict = verifyClosing(xdr, record.account, BigInt(record.openedAt), policy);
+      if (!verdict.ok) return verdict.reason;
+      const same = !policy.tokens.some(({ dust }) => dust > 0n); // without token dust both kinds are identical
+      if (verdict.closing !== i + 1 || (verdict.crumbs !== crumbs && !same)) return "Closings are in the wrong order";
+    }
+  }
 }
