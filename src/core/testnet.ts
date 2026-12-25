@@ -40,11 +40,11 @@ export class DemoApp {
   /**
    * Each side checks before it commits: the user checks the opening before signing it,
    * the app checks the signed closings before paying for the account.
-   * If the reply to the last opening got lost, that account is used instead of paying for another.
+   * If the reply to the last opening got lost, its fate is settled first: never two openings at once.
    */
   async openUser(): Promise<DemoUser> {
-    const earlier = this.unconfirmed;
-    if (earlier && await this.exists(earlier.keys.publicKey())) return this.confirm(earlier);
+    const earlier = this.unconfirmed && await this.settle(this.unconfirmed);
+    if (earlier) return earlier;
     for (let attempt = 1; ; attempt++) {
       const keys = Keypair.random();
       const openedAt = planOpenedAt(await latestLedger(this.server));
@@ -59,8 +59,10 @@ export class DemoApp {
       const user = { keys, record, openedTx: hashHex(opening) };
       this.unconfirmed = user;
       const answer = await submit(this.server, opening);
-      // Nothing was opened and nothing was paid: plan again with a newer ledger.
-      if (!answer.accepted && answer.codes.transaction === "tx_too_late" && attempt < 3) continue;
+      if (!answer.accepted) {
+        this.unconfirmed = undefined; // a refusal is final: nothing was opened and nothing was paid
+        if (answer.codes.transaction === "tx_too_late" && attempt < 3) continue;
+      }
       this.accepted(answer);
       return this.confirm(user);
     }
@@ -89,6 +91,17 @@ export class DemoApp {
   async lockedXlm(): Promise<number> {
     const account = await this.server.loadAccount(this.sponsor.publicKey());
     return account.num_sponsoring * 0.5;
+  }
+
+  /** Waits until an opening without a reply either shows up or can no longer land (its ledger limit). */
+  private async settle(user: DemoUser): Promise<DemoUser | undefined> {
+    const lastLedger = Number(BigInt(user.record.openedAt) >> 32n);
+    for (;;) {
+      const ledger = await latestLedger(this.server);
+      if (await this.exists(user.keys.publicKey())) return this.confirm(user);
+      if (ledger > lastLedger) return void (this.unconfirmed = undefined);
+      await new Promise((done) => setTimeout(done, 1000));
+    }
   }
 
   private async confirm(user: DemoUser): Promise<DemoUser> {

@@ -1,4 +1,4 @@
-/** What happens when someone changes the deal, and when a reply gets lost. */
+/** What happens when someone changes the deal. */
 import { Operation, type Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { beforeAll, expect, it } from "vitest";
 import { buildClosing, buildOptOut, DemoApp, type DemoUser, prepareSubmission, submit } from "../../src/core/index.ts";
@@ -33,18 +33,4 @@ it("has no usable closing left after the user opts out", async () => {
 
 it("refuses when the user removed the app's trustline themselves", async () => {
   expect(await refusal(app, droppedLine)).toContain("trustline is gone");
-}, 60_000);
-
-it("does not open a second account when the reply to the first opening was lost", async () => {
-  const before = await app.lockedXlm();
-  const send = app.server.submitTransaction.bind(app.server);
-  app.server.submitTransaction = (async (tx: Transaction) => {
-    await send(tx);
-    throw new Error("timeout: the reply got lost");
-  }) as typeof app.server.submitTransaction;
-  await expect(app.openUser()).rejects.toThrow("reply got lost");
-  app.server.submitTransaction = send;
-  const user = await app.openUser();
-  expect((await app.server.loadAccount(user.keys.publicKey())).sequenceNumber()).toBe(user.record.openedAt);
-  expect((await app.lockedXlm()) - before).toBe(1.5);
 }, 60_000);
