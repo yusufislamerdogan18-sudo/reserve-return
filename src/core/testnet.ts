@@ -1,14 +1,17 @@
 import {
-  Account, Asset, Horizon, Keypair, Operation, type Transaction, TransactionBuilder, type xdr,
+  Account, Asset, Horizon, Keypair, NotFoundError, Operation, type Transaction, TransactionBuilder, type xdr,
 } from "@stellar/stellar-sdk";
 import { signClosings } from "./closing.ts";
-import { fund, submit, type Submission, TESTNET } from "./network.ts";
+import { fund, hashHex, submit, type Submission, TESTNET } from "./network.ts";
 import { buildOpening, planOpenedAt } from "./opening.ts";
 import { sweepOne, type SweepResult } from "./sweep.ts";
 import { type ClosingRecord, DEFAULT_DUST, type Policy } from "./types.ts";
 import { verifyClosing } from "./verify.ts";
 
 export interface DemoUser { keys: Keypair; record: ClosingRecord; openedTx: string }
+
+/** Stands in for 90 days. Long enough that two ledgers fit inside it. */
+export const DEMO_IDLE_SECONDS = 20;
 
 /** A throwaway wallet app on testnet: sponsor, guard issuer and a test dollar. */
 export class DemoApp {
@@ -18,8 +21,10 @@ export class DemoApp {
   readonly dollarIssuer = Keypair.random();
   readonly dollar = new Asset("TESTUSD", this.dollarIssuer.publicKey());
   readonly policy: Policy;
+  /** An opening that was sent but not confirmed yet. */
+  private unconfirmed?: DemoUser;
 
-  constructor(idleSeconds: number) {
+  constructor(idleSeconds = DEMO_IDLE_SECONDS) {
     this.policy = {
       networkPassphrase: TESTNET.passphrase, sponsor: this.sponsor.publicKey(),
       guardIssuer: this.guardIssuer.publicKey(), assets: [this.dollar], idleSeconds, dustStroops: DEFAULT_DUST,
@@ -32,8 +37,13 @@ export class DemoApp {
     await this.mustSend(this.guardIssuer, [Operation.setOptions({ setFlags: 2 })]);
   }
 
-  /** The user signs the closings and checks them; only then does the sponsor pay for the account. */
+  /**
+   * The user signs the closings and checks them; only then does the sponsor pay for the account.
+   * If the reply to the last opening got lost, that account is used instead of paying for another.
+   */
   async openUser(): Promise<DemoUser> {
+    const earlier = this.unconfirmed;
+    if (earlier && await this.exists(earlier.keys.publicKey())) return this.confirm(earlier);
     const keys = Keypair.random();
     const ledger = (await this.server.ledgers().order("desc").limit(1).call()).records[0]!.sequence;
     const openedAt = planOpenedAt(ledger);
@@ -44,11 +54,10 @@ export class DemoApp {
     }
     const opening = buildOpening(await this.load(this.sponsor.publicKey()), keys.publicKey(), openedAt, this.policy);
     opening.sign(this.sponsor, keys);
-    const openedTx = this.accepted(await submit(this.server, opening));
-    if ((await this.load(keys.publicKey())).sequenceNumber() !== record.openedAt) {
-      throw new Error("The opening landed too late; its closings do not fit");
-    }
-    return { keys, record, openedTx };
+    const user = { keys, record, openedTx: hashHex(opening) };
+    this.unconfirmed = user;
+    this.accepted(await submit(this.server, opening));
+    return this.confirm(user);
   }
 
   sendDollars = (to: string, amount: string) =>
@@ -74,6 +83,23 @@ export class DemoApp {
   async lockedXlm(): Promise<number> {
     const account = await this.server.loadAccount(this.sponsor.publicKey());
     return account.num_sponsoring * 0.5;
+  }
+
+  private async confirm(user: DemoUser): Promise<DemoUser> {
+    const { sequence } = await this.server.loadAccount(user.record.account);
+    this.unconfirmed = undefined;
+    if (sequence !== user.record.openedAt) throw new Error("The opening landed too late; its closings do not fit");
+    return user;
+  }
+
+  private async exists(address: string): Promise<boolean> {
+    try {
+      await this.server.loadAccount(address);
+      return true;
+    } catch (error) {
+      if (error instanceof NotFoundError) return false;
+      throw error;
+    }
   }
 
   private async load(address: string): Promise<Account> {

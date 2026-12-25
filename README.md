@@ -1,10 +1,10 @@
 # Reserve Return
 
-**Wallet apps get back the XLM they lock for new users who never show up, and the Stellar network refuses if the account is in use.**
+**Wallet apps get back the XLM they lock for new users who never show up, and the Stellar network refuses if the account holds a balance or was used recently.**
 
 When a wallet opens a Stellar account for a new user, it locks about 1.5 XLM as that user's reserve. If the user never comes back, the XLM stays locked. With Reserve Return the user signs a closing transaction on day one. After 90 idle days the app can submit it and unlock its reserve.
 
-The app does not get a promise from us that it is safe. The network checks it:
+The network itself checks the account when the app tries to close it:
 
 | The account... | The network answers |
 |---|---|
@@ -13,7 +13,9 @@ The app does not get a promise from us that it is safe. The network checks it:
 | holds any amount of a token | refused |
 | holds more than 0.01 XLM | refused |
 | sent a transaction recently | refused |
-| the app changed the transaction | refused |
+| is fine, but the app changed the transaction | refused |
+
+There are things the network does not see here, such as Soroban-only tokens. They are listed under [Limits](#limits).
 
 ## How to run
 
@@ -24,13 +26,14 @@ npm ci
 npm run demo
 ```
 
-In about two and a half minutes it opens five accounts on testnet, tries to close all of them, and prints the network's answer with explorer links.
+In under two minutes it opens five accounts on testnet, tries to close all of them, and prints the network's answers, with explorer links for the closed ones. The demo waits 20 seconds instead of 90 days.
 
 | Command | What it does |
 |---|---|
 | `npm run web` | The same demo in your browser: open an account, pick what happens to it, try to close it |
 | `npm test` | Unit tests, no network |
-| `npm run test:network` | The rules above and their edge cases on live testnet, about three minutes |
+| `npm run test:network` | The rules above and their edge cases on live testnet, about two minutes |
+| `npm run web:build` | Builds the browser demo as a static site in `dist/` |
 | `npm run report -- <address>` | Read-only estimate for a real mainnet sponsor |
 
 ## How it works

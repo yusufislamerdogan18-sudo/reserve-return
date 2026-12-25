@@ -1,5 +1,6 @@
 import { Horizon, type Keypair, NotFoundError } from "@stellar/stellar-sdk";
 import { nextClosing, prepareSubmission } from "./closing.ts";
+import { explain } from "./explain.ts";
 import { submit, type Submission } from "./network.ts";
 import { accountStatus, type AccountView, type Status } from "./status.ts";
 import type { ClosingRecord, Policy } from "./types.ts";
@@ -26,5 +27,7 @@ export async function sweepOne(
   const closing = nextClosing(record, BigInt(account.sequence), policy);
   if (!closing) return { account: record.account, action: "out-of-closings" };
   const tx = prepareSubmission(closing, keys.sponsor, keys.guardIssuer, policy.networkPassphrase);
-  return { account: record.account, action: "submitted", result: await submit(server, tx) };
+  const result = await submit(server, tx);
+  if (!result.accepted) result.reason = explain(result.codes, account);
+  return { account: record.account, action: "submitted", result };
 }

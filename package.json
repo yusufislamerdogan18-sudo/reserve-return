@@ -1,7 +1,7 @@
 {
   "name": "reserve-return",
   "version": "0.1.0",
-  "description": "Wallet apps get back the XLM they lock for new users who never show up. The Stellar network refuses if the account holds anything.",
+  "description": "Wallet apps get back the XLM they lock for new users who never show up. The Stellar network refuses if the account holds a balance or was used recently.",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -14,7 +14,7 @@
     "web:build": "vite build web",
     "test": "vitest run test/core.test.ts",
     "typecheck": "tsc --noEmit",
-    "test:network": "vitest run test/network.test.ts"
+    "test:network": "vitest run test/network"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "17.5.0"

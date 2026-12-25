@@ -1,17 +1,33 @@
+import type { AccountView } from "./status.ts";
+
 export interface ResultCodes {
   transaction?: string;
   inner_transaction?: string;
   operations?: string[];
 }
 
-/** Turns the network's refusal into a sentence. Unknown codes are shown as they are. */
-export function explain(codes: ResultCodes): string {
+const trim = (amount: string) => amount.replace(/\.?0+$/, "");
+
+/**
+ * Turns the network's refusal into a sentence. Unknown codes are shown as they are.
+ * The verdict is the network's; `account`, read just before, only adds the amounts.
+ */
+export function explain(codes: ResultCodes, account?: AccountView): string {
   const ops = codes.operations ?? [];
-  if (ops.includes("op_line_full")) return "The account holds XLM above the dust limit";
-  if (ops.includes("op_invalid_limit")) return "The account holds a token balance, or its trustline is gone";
+  if (ops.includes("op_line_full")) {
+    const xlm = account?.balances.find((b) => b.asset_type === "native");
+    return `The account holds ${xlm ? `${trim(xlm.balance)} XLM, more than` : "XLM above"} the dust limit`;
+  }
+  if (ops.includes("op_invalid_limit")) {
+    if (!account) return "The account holds a token balance, or its trustline is gone";
+    const token = account.balances.find((b) => b.asset_type !== "native" && Number(b.balance) > 0);
+    return token
+      ? `The account holds ${trim(token.balance)} ${token.asset_code ?? "pool shares"}`
+      : "The app's trustline is gone from the account";
+  }
   if (ops.includes("op_has_sub_entries")) return "The account has other assets, offers or signers";
   switch (codes.inner_transaction ?? codes.transaction) {
-    case "tx_bad_minseq_age_or_gap": return "The user was active too recently";
+    case "tx_bad_minseq_age_or_gap": return "The account has not been idle long enough";
     case "tx_bad_auth": return "The transaction was changed after the user signed it";
     case "tx_bad_seq": return "This closing was already used or cancelled";
     case "tx_no_source_account": return "The account is already closed";

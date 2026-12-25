@@ -121,10 +121,23 @@ describe("accountStatus", () => {
 describe("explain", () => {
   it.each([
     [{ operations: ["op_success", "op_line_full"] }, "holds XLM"],
-    [{ operations: ["op_invalid_limit", "op_has_sub_entries"] }, "token balance"],
-    [{ inner_transaction: "tx_bad_minseq_age_or_gap" }, "too recently"],
+    [{ operations: ["op_invalid_limit", "op_has_sub_entries"] }, "token balance, or its trustline is gone"],
+    [{ inner_transaction: "tx_bad_minseq_age_or_gap" }, "idle long enough"],
     [{ transaction: "tx_something_new" }, "tx_something_new"],
   ])("%j", (codes, text) => expect(explain(codes)).toContain(text));
+
+  const seen = (...balances: AccountView["balances"]) => ({ sequence: "1", subentry_count: 1, balances });
+  it("names the token when the account was read before the refusal", () => {
+    const codes = { operations: ["op_invalid_limit", "op_has_sub_entries"] };
+    expect(explain(codes, seen({ asset_type: "credit_alphanum12", asset_code: "TESTUSD", balance: "5.0000000" })))
+      .toBe("The account holds 5 TESTUSD");
+    expect(explain(codes, seen({ asset_type: "native", balance: "0.0000000" })))
+      .toBe("The app's trustline is gone from the account");
+  });
+  it("names the XLM amount", () => {
+    expect(explain({ operations: ["op_line_full"] }, seen({ asset_type: "native", balance: "1.5000000" })))
+      .toBe("The account holds 1.5 XLM, more than the dust limit");
+  });
 });
 
 describe("report", () => {
