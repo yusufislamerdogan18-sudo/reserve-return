@@ -2,7 +2,7 @@
 
 **Wallet apps get back the XLM they lock for new users who never show up, and the Stellar network refuses if the account holds a token or more than 0.01 XLM, or was used recently.**
 
-When a wallet opens a Stellar account for a new user, it locks about 1.5 XLM as that user's reserve. If the user never comes back, the XLM stays locked. With Reserve Return the user signs a closing transaction on day one. After 90 idle days the app can submit it and unlock its reserve.
+The Stellar network asks for a small deposit, the reserve, for every account. A wallet app can pay it for a new user (it "sponsors" the account): 1.5 XLM for an account that can hold one token such as USDC. If the user never comes back, that XLM stays locked. With Reserve Return the user signs a closing transaction on day one. After 90 idle days the app can submit it and unlock its reserve.
 
 The network itself checks the account when the app tries to close it:
 
@@ -12,7 +12,7 @@ The network itself checks the account when the app tries to close it:
 | only received spam (up to 0.01 XLM) | closed, reserve returned |
 | holds any amount of a token | refused |
 | holds more than 0.01 XLM | refused |
-| sent a transaction recently | refused |
+| sent a transaction in the last 90 days | refused |
 | is fine, but the app changed the transaction | refused |
 
 There are things the network does not see here, such as Soroban-only tokens. They are listed under [Limits](#limits).
@@ -26,7 +26,7 @@ There are things the network does not see here, such as Soroban-only tokens. The
 | holds 5 test dollars | [refused](https://stellar.expert/explorer/testnet/tx/6fdf16e50c2b56b93409722e95be5d27fa2f583c3cc53e9485f9ba68226f8b71) |
 | holds 1 XLM | [refused](https://stellar.expert/explorer/testnet/tx/69681d43e653e9c9e87dd524c954ac21494db4693f4cc7776cefd074d16b0637) |
 
-The other two refusals happen before a transaction enters the ledger, so they leave no link. Testnet is reset from time to time; run the demo for fresh links.
+In the other two cases the network turns the transaction away without recording it, so there is no link. Testnet is reset from time to time; run the demo for fresh links.
 
 ## Why it is needed
 
@@ -34,9 +34,9 @@ Stellar already lets an app stop sponsoring an account, but only if the account 
 
 Services that hold the account's key can simply merge it back. A wallet whose users hold their own keys cannot. Another Stellar team puts it this way: "An address that is created and never used is money gone for good" ([cavos-labs/reserve](https://github.com/cavos-labs/reserve)).
 
-**How much is locked.** `npm run report -- <address>` samples a real mainnet sponsor, read-only. On 25 December 2026, with 200 random accounts each:
+**How much is locked.** `npm run report -- <address>` samples a real mainnet sponsor, read-only. On 25 December 2026 we looked at 200 random accounts of each sponsor:
 
-| Sponsor | XLM locked | Empty and idle for 90 days |
+| Sponsor | XLM locked in total | Of the 200 accounts, empty and idle for 90 days |
 |---|---|---|
 | [GAUA...PNJU](https://stellar.expert/explorer/public/account/GAUA7XL5K54CC2DDGP77FJ2YBHRJLT36CPZDXWPM6MP7MANOGG77PNJU) | 2,167,473 | 71% |
 | [GCZG...44JV](https://stellar.expert/explorer/public/account/GCZGSFPITKVJPJERJIVLCQK5YIHYTDXCY45ZHU3IRCUC53SXSCAL44JV) | 1,096,385 | 77% |
@@ -77,9 +77,9 @@ There is no contract. The app stores three signed transactions per user and runs
 
 - It works for accounts opened with it. It cannot free XLM that is already locked.
 - The network does not look at Soroban-only tokens, contract positions or claimable balances in this transaction. An app that uses those must check them itself before closing.
-- Up to 0.01 XLM left in the account goes to the sponsor.
+- Closing an account has to send its last XLM somewhere: up to 0.01 XLM goes to the sponsor.
 - A closing that the network refuses because of a balance is used up, costs the app a fee and restarts the 90 days. The user signs three, and `sweepOne` checks the account first so that this stays rare.
 - If the user removes the app's trustline, or anyone sends the account more than 0.01 XLM, it stays open. That is cheap to do to one account on purpose. It cannot be done to all of them at once: nobody else can hold the guard token ([outsider.test.ts](test/network/outsider.test.ts)).
 - Receiving money does not restart the 90 days, but holding it blocks the closing.
-- An extra signer does not stop the network from closing an empty account. `sweepOne` leaves such accounts alone.
+- The network would also close an empty account to which the user added a second signer. `sweepOne` skips such accounts to be safe.
 - Built and tested on testnet. Not audited, and not used by a wallet yet.
