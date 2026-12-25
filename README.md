@@ -17,6 +17,12 @@ The network itself checks the account when the app tries to close it:
 
 There are things the network does not see here, such as Soroban-only tokens. They are listed under [Limits](#limits).
 
+## Why it is needed
+
+Stellar already lets an app stop sponsoring an account, but only if the account can pay the reserve itself. An account that was never used cannot, so the network answers `op_low_reserve` and the XLM stays locked. [why.test.ts](test/network/why.test.ts) shows this on live testnet, and then closes the same account with Reserve Return.
+
+Services that hold the account's key can simply merge it back. A wallet whose users hold their own keys cannot. Another Stellar team puts it this way: "An address that is created and never used is money gone for good" ([cavos-labs/reserve](https://github.com/cavos-labs/reserve)).
+
 ## How to run
 
 Needs Node 22.12 or newer. No keys, no wallet, no money: everything uses throwaway testnet accounts.
