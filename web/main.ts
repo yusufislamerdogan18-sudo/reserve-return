@@ -1,8 +1,10 @@
 import {
-  DEMO_IDLE_SECONDS, DemoApp, type DemoUser, type ResultCodes, type Submission, TESTNET,
+  DEMO_IDLE_SECONDS, DemoApp, type DemoUser, findAccount, MAINNET_HORIZON, type ResultCodes, type Submission, TESTNET,
 } from "../src/core/index.ts";
 import { type Case, CASES } from "./cases.ts";
 import { showLocked } from "./locked.ts";
+import "./mainnet.ts";
+import { isOutage, limit, messageOf, OutOfTime } from "./outage.ts";
 
 /** Average time between two testnet ledgers. */
 const LEDGER_SECONDS = 5;
@@ -13,11 +15,13 @@ const SLOW_STEP_SECONDS = 30;
 
 interface Answer {
   label: string;
-  verdict: "Closed" | "Refused";
+  verdict: "Closed" | "Refused" | "Open again";
   reason: string;
   meaning: string;
   codes?: string;
   proof: { text: string; href: string };
+  /** Where the rule behind the answer is written down. */
+  rule?: { text: string; href: string };
   /** Refused only because the clock was still running. Replaces `meaning` once it has run out. */
   onceIdle?: string;
 }
@@ -34,6 +38,15 @@ interface UserAccount {
   armed?: boolean;
   /** The network gave its final answer for this account. */
   settled?: boolean;
+  closedTx?: string;
+  /** "What if the user comes back?" was asked: a contract pays the closed address. */
+  back?: {
+    /** The payment in progress. Kept when we stop waiting, so a retry joins it instead of paying twice. */
+    paying?: Promise<string>;
+    /** A payment was started and its result is not known yet. */
+    unknown?: boolean;
+    tx?: string;
+  };
 }
 
 /** `usual` is how many seconds the step normally stays under. `ifUnreachable` says what is known and unknown when testnet does not reply to this step. */
@@ -65,23 +78,12 @@ const accountUrl = (address: string) => `${TESTNET.explorer}/account/${address}`
 
 // ---- Running steps -------------------------------------------------------
 
-class OutOfTime extends Error {}
-
-function limit<T>(work: Promise<T>, seconds = 75): Promise<T> {
-  let timer = 0;
-  const alarm = new Promise<never>((_, reject) => {
-    timer = window.setTimeout(() => reject(new OutOfTime()), seconds * 1000);
-  });
-  return Promise.race([work, alarm]).finally(() => clearTimeout(timer));
-}
-
-const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
-const isOutage = (error: unknown) => error instanceof OutOfTime || error instanceof TypeError
-  || (typeof error === "object" && error !== null && "response" in error)
-  || /timeout|friendbot|network|fetch/i.test(messageOf(error));
+/** The step has a known, final result. The message says it in full. */
+class DidNotHappen extends Error {}
 
 /** An outage is never shown as a refusal: only `submit` decides what a refusal is. */
 function describeProblem(error: unknown, ifUnreachable = "Could not reach testnet."): string {
+  if (error instanceof DidNotHappen) return `${error.message} Try again.`;
   return isOutage(error)
     ? `${ifUnreachable} Try again.`
     : `This step did not finish. Try again. Details: ${messageOf(error)}`;
@@ -193,8 +195,8 @@ async function pick(picked: Case): Promise<void> {
   account.picked = picked;
   if (!picked.send || picked.lastMoment) announce(`${picked.label}. You can close the account next.`);
   else {
-    announce(`${picked.sending}, about 6 seconds.`);
-    await run(sendEvent, async () => announce(`${picked.label}: done. You can close the account next.`));
+    announce(`${picked.sending}, about ${picked.seconds ?? 6} seconds.`);
+    await run(sendEvent, async () => announce(`${picked.label}: done. ${picked.outcome ? `${picked.outcome} ` : ""}You can close the account next.`));
   }
   render();
 }
@@ -257,7 +259,7 @@ const askNetwork = (account: UserAccount, label: string): Step => async () => {
   } else if (sweep.action === "app-not-ready") {
     throw new Error(sweep.reason);
   } else {
-    throw new Error("The signed closings for this account are used up. Open another account.");
+    throw new Error("The signed closings for this account are used up. Open another test account.");
   }
   state.asking = false;
   const { verdict, reason, meaning } = state.answer;
@@ -266,10 +268,73 @@ const askNetwork = (account: UserAccount, label: string): Step => async () => {
   $("answer").scrollIntoView({ block: "nearest" });
 };
 
+/** Asks what happens if the user comes back after the closing. Does not touch the app's side of the demo. */
+async function bringUserBack(): Promise<void> {
+  const { account } = state;
+  if (state.busy || !account?.closedTx || account.back?.tx || (state.problem && !account.back)) return;
+  account.back ??= {};
+  await run(payClosedAddress(account));
+}
+
+const payClosedAddress = (account: UserAccount): Step => async () => {
+  const app = state.app!, back = account.back!;
+  const noResult = "Testnet gave no result, so it is not known yet if the payment arrived.";
+  let hash: string | undefined;
+  if (back.unknown) {
+    progress("Checking if the last payment arrived, before sending another", 12, noResult);
+    announce("Checking if the last payment arrived, before sending another.");
+    if (!back.paying) hash = await arrivedPayment(account);
+  } else {
+    progress("A contract is sending 2 XLM to the closed address", 12, noResult);
+    announce("A contract is sending 2 XLM to the closed address, usually under 12 seconds.");
+  }
+  if (!hash) {
+    back.unknown = true;
+    if (!back.paying) {
+      back.paying = app.contractPays(account.user.keys.publicKey(), 2);
+      back.paying.catch(() => { back.paying = undefined; });
+    }
+    hash = await limit(back.paying).catch((error) => {
+      const message = messageOf(error);
+      if (message.endsWith("NOT_FOUND")) throw new OutOfTime(); // sent, but no ledger showed it in time
+      if (!message.endsWith("FAILED")) throw error;
+      back.unknown = false;
+      throw new DidNotHappen("The payment failed on the network, so the account is still closed.");
+    });
+  }
+  back.unknown = false;
+  back.tx = hash;
+  archiveAnswer();
+  state.answer = openAgain(hash);
+  const { verdict, reason, meaning } = state.answer;
+  announce(`${verdict}. ${reason} ${meaning}`);
+  if (document.activeElement === $("back")) $("act").focus({ preventScroll: true }); // that button goes away
+  render();
+  $("answer").scrollIntoView({ block: "nearest" });
+};
+
+/** The payment whose reply got lost, if it reached the ledger after all. */
+async function arrivedPayment({ user, closedTx }: UserAccount): Promise<string | undefined> {
+  if (!await limit(findAccount(state.app!.server, user.keys.publicKey()), 20)) return undefined;
+  const hash = await latestTx(user);
+  if (!hash || hash === closedTx) throw new Error("The account is open again, but the payment is not listed yet.");
+  return hash;
+}
+
+const openAgain = (hash: string): Answer => ({
+  label: "User came back", verdict: "Open again",
+  reason: "Same key, same address. The user can use the account again.",
+  meaning: "A contract sent 2 XLM to the closed address, and the network opened the account by itself. "
+    + "This is new in 2026, with Protocol 26. Nobody sponsors the account this time: 1 XLM of the payment stays in it as its reserve.",
+  proof: { text: "View payment", href: txUrl(hash) },
+  rule: { text: "Read the rule, CAP-73", href: "https://github.com/stellar/stellar-protocol/blob/master/core/cap-0073.md" },
+});
+
 function closed(account: UserAccount, picked: string, hash: string): Answer {
   // A slow network can let the idle time pass before the closing arrives.
   const label = account.picked?.lastMoment ? "Used it, then left it idle" : picked;
   account.settled = true;
+  account.closedTx = hash;
   state.stale = true;
   return {
     label, verdict: "Closed",
@@ -356,7 +421,7 @@ function render(): void {
 
   const open = $<HTMLButtonElement>("open");
   open.setAttribute("aria-disabled", String(Boolean(busy)));
-  put(open, problem ? "Try again" : busy ? "Opening…" : "Open account");
+  put(open, problem ? "Try again" : busy ? "Opening…" : "Open a test account");
   put($("open-note"), problem?.text ?? progressText ?? "No wallet needed. Open and close an account in about 1 minute.");
 
   renderAccount(progressText);
@@ -370,7 +435,9 @@ const secondsSpent = (step: Progress) => Math.floor((performance.now() - step.si
 
 let lastReplyAt = 0;
 new PerformanceObserver((list) => {
-  for (const { startTime, duration } of list.getEntries()) lastReplyAt = Math.max(lastReplyAt, startTime + duration);
+  for (const { name, startTime, duration } of list.getEntries()) {
+    if (!name.startsWith(MAINNET_HORIZON)) lastReplyAt = Math.max(lastReplyAt, startTime + duration);
+  }
 }).observe({ type: "resource" });
 
 const isSlow = (step?: Progress) => Boolean(step && (
@@ -385,20 +452,24 @@ function describeProgress(step: Progress): string {
 
 function renderAccount(progressText?: string): void {
   const { account, busy, problem, answer } = state;
-  const picked = account?.picked;
+  const picked = account?.picked, back = account?.back;
+  const isClosed = Boolean(account?.closedTx);
+  // Only the user's return is stuck then. The main button stays free for the next account.
+  const backProblem = Boolean(problem && back && !back.tx);
 
-  put($("title"), !account ? "Opening another account"
+  put($("title"), !account ? "Opening another test account"
     : !picked ? "What happens to this account?"
     : !account.settled ? "Now the app wants its 1.5 XLM back."
-    : answer?.verdict === "Closed" ? "The app got its 1.5 XLM back."
+    : back?.tx ? "The user's address is open again."
+    : isClosed ? "The app got its 1.5 XLM back."
     : "The network kept this account open.");
   $("account").dataset.step = !account ? "opening" : !picked ? "choose" : account.settled ? "settled" : "picked";
-  $("signed").hidden = !account || Boolean(account.settled && answer?.verdict === "Closed");
+  $("signed").hidden = !account || isClosed;
   put($("opened").firstElementChild!, account
     ? `Account ${short(account.user.keys.publicKey())} is open.`
     : "The user signs the closing first, then the app pays to open the account.");
-  if (account?.settled && answer?.verdict === "Closed") {
-    put($("opened").firstElementChild!, `Account ${short(account.user.keys.publicKey())} was opened, then closed.`);
+  if (account && isClosed) {
+    put($("opened").firstElementChild!, `Account ${short(account.user.keys.publicKey())} was opened, then closed${back?.tx ? ", then opened again" : ""}.`);
   }
   link($("opened").querySelector("a")!, account && txUrl(account.user.openedTx));
 
@@ -415,14 +486,19 @@ function renderAccount(progressText?: string): void {
   const waiting = Boolean(picked && left > 0 && !(picked.lastMoment && !account?.eventTx));
   const act = $<HTMLButtonElement>("act");
   act.setAttribute("aria-disabled", String(Boolean(busy) || !(picked || problem) || Boolean(account?.armed && !problem)));
-  put(act, problem ? "Try again"
-    : account?.settled ? "Open another account"
+  put(act, problem && !backProblem ? "Try again"
+    : account?.settled ? "Open another test account"
     : account?.armed ? "Waiting for the clock"
     : waiting ? "Close when time is up"
     : "Try to close");
 
+  const backButton = $<HTMLButtonElement>("back");
+  backButton.hidden = !isClosed || Boolean(back?.tx) || Boolean(problem && !backProblem);
+  backButton.setAttribute("aria-disabled", String(Boolean(busy)));
+  put(backButton, backProblem ? "Try the payment again" : "What if the user comes back?");
+
   $("early").hidden = Boolean(busy || problem || answer || !waiting);
-  $("skip").hidden = Boolean(busy || !account || !(problem || (answer && !account.settled)));
+  $("skip").hidden = Boolean(busy || !account || backProblem || !(problem || (answer && !account.settled)));
 
   $("more").hidden = !account?.settled;
 
@@ -436,11 +512,12 @@ function renderAccount(progressText?: string): void {
 function hint(account: UserAccount | undefined, left: number): string {
   if (!account) return "";
   const { picked, settled, eventTx, armed } = account;
+  const outcome = eventTx && picked?.outcome ? `${picked.outcome} ` : "";
   if (settled) return "Try another case with a new account.";
   if (!picked) return "Pick one. Payments are sent as real testnet transactions.";
   if (picked.lastMoment && !eventTx) return "The user will send a transaction, then the app tries to close right away.";
-  if (left > 0) return armed ? "The app asks by itself when the clock runs out." : "The account has to stay idle until the clock runs out.";
-  return `${DEMO_IDLE_SECONDS} idle seconds have passed. The app can ask the network now.`;
+  if (left > 0) return outcome + (armed ? "The app asks by itself when the clock runs out." : "The account has to stay idle until the clock runs out.");
+  return `${outcome}${DEMO_IDLE_SECONDS} idle seconds have passed. The app can ask the network now.`;
 }
 
 function renderAnswer(answer?: Answer, account?: UserAccount): void {
@@ -455,6 +532,7 @@ function renderAnswer(answer?: Answer, account?: UserAccount): void {
   put($("meaning"), (idle && answer?.onceIdle) || (answer?.meaning ?? ""));
   put($("codes"), answer?.codes ?? "");
   link($("proof"), answer?.proof.href, answer?.proof.text);
+  link($("rule"), answer?.rule?.href, answer?.rule?.text);
 }
 
 $("open").addEventListener("click", () => {
@@ -463,10 +541,11 @@ $("open").addEventListener("click", () => {
 });
 $("act").addEventListener("click", () => {
   if (state.busy) return;
-  if (state.problem) state.problem.retry();
+  if (state.problem && !state.account?.back) state.problem.retry();
   else if (state.account?.settled) void openAccount();
   else void tryToClose(Boolean(state.account?.picked?.lastMoment && !state.account.eventTx));
 });
+$("back").addEventListener("click", () => void bringUserBack());
 $("early").addEventListener("click", () => {
   $("act").focus(); // this button hides itself
   void tryToClose(true);

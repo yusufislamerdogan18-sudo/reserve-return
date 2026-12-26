@@ -91,6 +91,19 @@ h1 {
 #open { margin-top: 1.8rem; min-height: 4rem; padding-inline: 2.3rem; font-size: 1.6rem; }
 .primary:hover { background: color-mix(in oklab, var(--c3) 80%, white); border-color: transparent; }
 .primary:active { translate: 0 1px; }
+.second {
+  min-height: 3.4rem;
+  padding: 0.7rem 1.4rem 0.75rem;
+  border: 2px solid var(--on-dark-soft);
+  border-radius: 4px;
+  background: none;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+.second:hover { background: var(--c2); border-color: var(--c2); color: var(--c1); }
+.second:active { translate: 0 1px; }
+.second[aria-disabled="true"] { background: none; border-color: var(--line-dark); color: var(--on-dark-soft); cursor: default; translate: none; }
 .primary[aria-disabled="true"] { background: transparent; border-color: var(--line-dark); color: var(--on-dark-soft); cursor: default; }
 .plain { padding: 0; border: 0; background: none; text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; }
 
@@ -158,19 +171,81 @@ h1 {
 .answer h2:empty, .answer p:empty { display: none; }
 .answer p { margin-top: 0.45rem; }
 .answer[data-kind="none"] p { margin-top: 0; }
-.answer[data-kind="closed"] h2, .answer[data-kind="refused"] h2 { font-size: clamp(3.4rem, 2.4rem + 1.6vw, 5rem); line-height: 0.9; }
+.answer:is([data-kind="closed"], [data-kind="refused"], [data-kind="open again"]) h2 { font-size: clamp(3.4rem, 2.4rem + 1.6vw, 5rem); line-height: 0.9; }
 .answer[data-kind="closed"] h2 { color: var(--closed); }
 .answer[data-kind="refused"] h2 { color: var(--refused); }
 .answer .reason { font-weight: 600; font-size: 1.125rem; line-height: 1.4; }
 .answer[data-kind="none"] .reason { font-weight: 400; font-size: 1rem; }
 .answer .codes { font: 0.8125rem/1.5 var(--mono); overflow-wrap: anywhere; color: var(--on-light-soft); }
 
-.past { padding-bottom: 1.5rem; }
-#past { max-width: 38rem; }
+.links { display: flex; flex-wrap: wrap; gap: 0.2rem 1.4rem; }
+
+.past { display: grid; align-content: start; gap: 1.4rem; padding-bottom: 1.5rem; }
+.past > div { max-width: 38rem; }
+.past .source { margin-top: 0; min-height: 0; }
 .history { display: grid; grid-template-columns: 1fr auto auto; column-gap: 1.3rem; margin-top: 0.3rem; font-size: 0.9375rem; }
 .history li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding-block: 0.32rem; border-top: 1px solid var(--line-light); }
 .history [data-kind="closed"] b { color: var(--closed); }
 .history [data-kind="refused"] b { color: var(--refused); }
+
+/* Nothing is locked before the first account, so the first screen shows answers instead of an empty counter. */
+[data-stage="intro"] :is(#locked-label, .locked) { display: none; }
+[data-stage="intro"] .screen { grid-template-rows: auto 1fr 1.7fr; }
+[data-stage="intro"] .network { display: flex; align-items: end; padding-bottom: 2rem; }
+[data-stage="intro"] .answer { margin: 0; padding: 0; border: 0; }
+[data-stage="intro"] .history { margin-top: 0.8rem; font-size: 1.125rem; }
+[data-stage="intro"] .history li { align-items: baseline; padding-block: 0.75rem; }
+[data-stage="intro"] .history b { font: 700 1.9rem/1 var(--narrow); font-stretch: condensed; }
+
+/* ---- The size of the problem, on mainnet ---- */
+
+.size {
+  display: grid;
+  grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 2rem clamp(1.5rem, 4vw, 6rem);
+  padding: 3rem var(--side);
+}
+.size h2 { font: 700 1.6rem/1.1 var(--narrow); font-stretch: condensed; }
+.size p { margin-top: 0.8rem; max-width: 37em; }
+.size .estimate { font-size: 1.25rem; line-height: 1.45; }
+.size .soft { margin-top: 0.5rem; font-size: 0.875rem; color: var(--on-dark-soft); }
+
+.check { padding: 1.4rem 1.6rem 1.5rem; border-radius: 4px; background: var(--c2); color: var(--on-light); }
+.check :focus-visible { outline-color: var(--c1); }
+.check h3 { margin: 0; font: 700 1.35rem/1.1 var(--narrow); font-stretch: condensed; }
+.check p { margin-top: 0.45rem; }
+.check label { display: block; margin-top: 1rem; font-weight: 600; }
+.check input {
+  width: 100%;
+  margin-top: 0.4rem;
+  padding: 0.6rem 0.7rem;
+  border: 2px solid var(--on-light-soft);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: 1rem/1.4 var(--mono);
+  text-overflow: ellipsis;
+}
+.check input[aria-invalid="true"] { border-color: var(--refused); }
+.check button {
+  min-height: 2.9rem;
+  margin-top: 0.8rem;
+  padding: 0.5rem 1.3rem;
+  border: 2px solid var(--c1);
+  border-radius: 4px;
+  background: var(--c1);
+  color: var(--c2);
+  font-weight: 600;
+  cursor: pointer;
+}
+.check button:hover { background: color-mix(in oklab, var(--c1) 82%, var(--c2)); }
+.check button[aria-disabled="true"] { background: none; border-color: var(--line-light); color: var(--on-light-soft); cursor: default; }
+#sponsor-status { margin-top: 0.8rem; font-size: 0.9375rem; color: var(--on-light-soft); }
+#sponsor-status.problem { color: var(--refused); font-weight: 600; }
+#sponsor-status:empty { display: none; }
+#sponsor-result p:first-child { margin-top: 1rem; padding-top: 0.9rem; border-top: 2px solid var(--on-light); font-weight: 600; font-size: 1.125rem; line-height: 1.4; }
+#sponsor-result p:nth-child(4) { font-size: 0.875rem; color: var(--on-light-soft); }
 
 /* ---- Limits ---- */
 
@@ -183,7 +258,13 @@ h1 {
 }
 .limits h2 { font: 700 1.6rem/1.1 var(--narrow); font-stretch: condensed; }
 .limits p { margin-top: 0.6rem; }
+.limits code { font: 0.9375em var(--mono); overflow-wrap: anywhere; }
 .limits ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.1rem 2.5rem; max-width: 60rem; color: var(--on-dark-soft); }
+
+/* At a screen scale like 125%, a hairline of the dark page shows between the light boxes. */
+@media (min-width: 861px) {
+  .notice, .network { box-shadow: 0 1px var(--c2); }
+}
 
 /* ---- Phones and small tablets ---- */
 
@@ -201,8 +282,9 @@ h1 {
   [data-stage="account"] .network { order: 1; }
   [data-stage="account"] .app { order: 2; }
   [data-stage="account"] .past { order: 3; }
-  .past:has(#past:not([hidden])) { padding-top: 1.2rem; }
-  .past:has(#past[hidden]) { padding-bottom: 0; }
+  [data-stage="account"] .past { padding-top: 1.2rem; }
+  [data-stage="intro"] .screen { grid-template-rows: auto auto auto auto 1fr; }
+  [data-stage="intro"] .network { padding-block: 1.3rem 1.1rem; }
   h1 { font-size: clamp(1.2rem, 6.1vw, 1.75rem); }
   .lead { margin-top: 1rem; font-size: 1.0625rem; }
   .locked { gap: 1.1rem; }
@@ -219,9 +301,12 @@ h1 {
   :is([data-step="opening"], [data-step="choose"]) #act[aria-disabled="true"],
   [data-step="picked"] #signed { display: none; }
   .act { gap: 0.7rem; margin-top: 1.1rem; }
-  .act .primary { width: 100%; }
+  .act :is(.primary, .second) { width: 100%; }
   .clock { max-width: none; }
-  .limits { grid-template-columns: minmax(0, 1fr); padding-block: 2.2rem; }
+  .size { grid-template-columns: minmax(0, 1fr); padding: 2.2rem 1.25rem; }
+  .size .estimate { font-size: 1.125rem; }
+  .check { padding: 1.1rem 1rem 1.2rem; }
+  .limits { grid-template-columns: minmax(0, 1fr); padding: 2.2rem 1.25rem; }
   .limits ul { grid-template-columns: minmax(0, 1fr); }
 }
 

@@ -11,7 +11,11 @@ const server = new Horizon.Server(MAINNET_HORIZON);
 const number = (n: number) => Math.round(n).toLocaleString("en-US");
 console.log(`Mainnet, read-only, ${new Date().toISOString()}`);
 if (sponsor) {
-  const report = await sampleSponsor(server, sponsor);
+  const report = await sampleSponsor(server, sponsor).catch((error) => {
+    if (error?.response?.status !== 503) throw error;
+    console.error("The public server gave up listing the accounts of this sponsor. That happens when it pays for only a few.");
+    process.exit(1);
+  });
   const share = (count: number) => `${report.sampled ? Math.round((100 * count) / report.sampled) : 0}%`;
   console.log(`Sponsor ${report.sponsor}`);
   console.log(`Locked: ${number(report.lockedXlm)} XLM in ${number(report.reserves)} reserves`);
@@ -19,12 +23,13 @@ if (sponsor) {
   for (const [kind, count] of Object.entries(report.counts)) {
     console.log(`  ${kind.padEnd(24)} ${String(count).padStart(4)}  ${share(count)}`);
   }
-  console.log(`Only the user's own key can close ${share(report.onlyUser)} of them.`);
+  console.log(`No key other than the account's own can close ${share(report.noOtherKey)} of them.`);
 } else {
   const report = await sampleNetwork(server);
   console.log(`Random sample of ${number(report.sampled)} of the ${number(report.holders)} accounts that can hold USDC.`);
-  console.log("Accounts an app pays for, unused for 90 days, at most crumbs left, and only the user's key can close them:");
+  console.log("Accounts an app pays for, unused for 90 days, at most crumbs left, and no other key can close them:");
   console.log(`  about ${number(report.unused)} (give or take ${number(report.error)}), with about ${number(report.unusedXlm)} XLM locked`);
+  console.log(`  ${Math.round(100 * report.largest.share)}% of them were opened by one app: ${report.largest.sponsor}`);
 }
 console.log("Empty: at most 0.01 XLM, no tokens, no other entries. Crumbs: at most 0.01 of a token as well.");
 console.log("An estimate from a sample. Reserve Return cannot free these: it works for accounts opened with it.");

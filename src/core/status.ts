@@ -22,6 +22,8 @@ export interface AccountView {
   balances: {
     asset_type: string; asset_code?: string; asset_issuer?: string; balance: string;
     limit?: string; buying_liabilities?: string; selling_liabilities?: string;
+    /** False if the token's issuer froze this trustline. */
+    is_authorized?: boolean;
   }[];
 }
 
@@ -40,6 +42,12 @@ export function hasCrumbs(account: AccountView, policy: Policy): boolean {
   return policy.tokens.some((token) => balanceOf(account, token) > 0n)
     && policy.tokens.every((token) => balanceOf(account, token) <= token.dust);
 }
+
+/** Crumbs go back as a payment of exactly the dust limit, so the trustline must be able to take and send that much. */
+const blockedCrumbs = (account: AccountView, policy: Policy): AppToken | undefined => policy.tokens.find((token) => {
+  const line = lineOf(account, token);
+  return token.dust > 0n && line && (line.is_authorized === false || (line.limit && amountToStroops(line.limit) < token.dust));
+});
 
 /** What the app has to add so that each balance is exactly its dust limit. */
 export const crumbTopUps = (account: AccountView, policy: Policy) => policy.tokens
@@ -64,8 +72,12 @@ export function accountStatus(account: AccountView, policy: Policy, nowSeconds =
     return { state: "in-use", reason: "needs more than the user's own key" };
   }
   if (account.flags?.auth_immutable) return { state: "in-use", reason: "was made immutable by the user, so Stellar never closes it" };
+  const crumbs = hasCrumbs(account, policy), blocked = crumbs && blockedCrumbs(account, policy);
+  if (blocked) {
+    return { state: "in-use", reason: `has crumbs, and its ${blocked.asset.getCode()} trustline is frozen or has a limit too low to send them back` };
+  }
   const secondsLeft = Number(account.sequence_time ?? 0) + policy.idleSeconds - nowSeconds;
-  return secondsLeft > 0 ? { state: "waiting", secondsLeft } : { state: "ready", crumbs: hasCrumbs(account, policy) };
+  return secondsLeft > 0 ? { state: "waiting", secondsLeft } : { state: "ready", crumbs };
 }
 
 const RESERVE = 5_000_000n; // 0.5 XLM per entry
@@ -86,6 +98,7 @@ export function sponsorProblem(sponsor: AccountView, policy: Policy, account?: A
     if (token.dust === 0n || token.asset.getIssuer() === policy.sponsor) continue;
     const code = token.asset.getCode(), line = lineOf(sponsor, token);
     if (!line) return `The app's account has no ${code} trustline, so it cannot take crumbs`;
+    if (line.is_authorized === false) return `The app's ${code} trustline is frozen by the token's issuer`;
     const topUp = token.dust - balanceOf(account, token);
     const held = amountToStroops(line.balance);
     if (held - amountToStroops(line.selling_liabilities ?? "0") < topUp) return `The app's account needs a little ${code} to top up crumbs`;

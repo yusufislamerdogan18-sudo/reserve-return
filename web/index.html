@@ -19,7 +19,7 @@
         <div id="intro">
           <h1>Get back the XLM you lock for users who never show up.</h1>
           <p class="lead">Your wallet app locks about 1.5 XLM to open a Stellar account for each new user. If the account stays empty and idle, Reserve Return closes it and you can spend that XLM again. The Stellar network refuses if the account holds more than 0.01 XLM or 0.01 of a dollar token, or was used recently. <a href="#limits">What the network does not see</a></p>
-          <button id="open" class="primary" type="button">Open account</button>
+          <button id="open" class="primary" type="button">Open a test account</button>
           <p id="open-note" class="note"></p>
           <noscript><p class="note">This demo sends real testnet transactions from your browser, so it needs JavaScript.</p></noscript>
         </div>
@@ -30,6 +30,7 @@
           <ul id="cases" class="cases"></ul>
           <div class="act">
             <button id="act" class="primary" type="button"></button>
+            <button id="back" class="second" type="button" hidden></button>
             <div id="clock" class="clock">
               <p><b id="seconds"></b> <span id="clock-label"></span></p>
               <div class="track" aria-hidden="true"><i id="bar"></i></div>
@@ -38,7 +39,7 @@
           </div>
           <p class="note"><span id="act-note"></span>
             <button id="early" class="plain" type="button" hidden>Try now, before the time is up</button>
-            <button id="skip" class="plain" type="button" hidden>Open another account</button>
+            <button id="skip" class="plain" type="button" hidden>Open another test account</button>
             <a id="more" href="#limits" hidden>What this does not do, and the source code</a></p>
         </div>
       </section>
@@ -58,17 +59,44 @@
           <p id="reason" class="reason"></p>
           <p id="meaning"></p>
           <p id="codes" class="codes"></p>
-          <p><a id="proof" target="_blank" rel="noreferrer" hidden></a></p>
+          <p class="links"><a id="proof" target="_blank" rel="noreferrer" hidden></a> <a id="rule" target="_blank" rel="noreferrer" hidden></a></p>
         </div>
       </section>
 
       <section class="past" aria-label="Earlier answers">
         <div id="past" hidden>
-          <h2 class="label">Earlier answers</h2>
+          <h2 class="label">Your earlier answers</h2>
           <ol id="history" class="history"></ol>
+        </div>
+        <div id="ours">
+          <h2 class="label">Earlier answers</h2>
+          <p class="source">Our own test run, 25 December 2026</p>
+          <ol class="history">
+            <li data-kind="closed"><span>Never used</span> <b>Closed</b> <a href="https://stellar.expert/explorer/testnet/tx/ea20bdc3682a9c08ead186b4e438858923193feffac8f181c6d5e8d053c9c277" target="_blank" rel="noreferrer" aria-label="View transaction: Never used">View</a></li>
+            <li data-kind="refused"><span>Holds 5 test dollars</span> <b>Refused</b> <a href="https://stellar.expert/explorer/testnet/tx/e329c39a9866d335c8f9a9ab3b01493b9e88d0d39fe9df51938c6f6d4076bba5" target="_blank" rel="noreferrer" aria-label="View transaction: Holds 5 test dollars">View</a></li>
+            <li data-kind="refused"><span>Holds 1 XLM</span> <b>Refused</b> <a href="https://stellar.expert/explorer/testnet/tx/a4af7610209e65994e942fe3efc5e518982cb00f9c58347ba3b4fdc74dac2e7a" target="_blank" rel="noreferrer" aria-label="View transaction: Holds 1 XLM">View</a></li>
+          </ol>
         </div>
       </section>
     </div>
+
+    <section class="size" aria-labelledby="size-title">
+      <div>
+        <h2 id="size-title">How much is locked today</h2>
+        <p class="estimate">About 1.1 million accounts on mainnet are paid for by an app, empty or nearly empty, and unused for 90 days, and no other key can close them. About 1.7 million XLM is locked in them. About nine in ten belong to one app.</p>
+        <p class="soft">Our estimate from 2,000 random accounts that can hold USDC, 26 December 2026</p>
+        <p>Reserve Return cannot free this XLM. It keeps new accounts from adding to it.</p>
+      </div>
+      <form id="sponsor-form" class="check" novalidate>
+        <h3>Check your own app on mainnet</h3>
+        <p>This reads the real network and sends nothing. It has no part in the test above.</p>
+        <label for="sponsor">Address that pays for your users' accounts</label>
+        <input id="sponsor" type="text" value="GAUA7XL5K54CC2DDGP77FJ2YBHRJLT36CPZDXWPM6MP7MANOGG77PNJU" aria-describedby="sponsor-status" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button id="sponsor-check" type="submit">Check on mainnet</button>
+        <p id="sponsor-status">The address above is an example. Paste your own.</p>
+        <div id="sponsor-result"></div>
+      </form>
+    </section>
 
     <section id="limits" class="limits">
       <div>
@@ -78,7 +106,7 @@
       <ul>
         <li>It does not free XLM that is already locked. It works for accounts opened with it.</li>
         <li>Only transactions sent from the user's own account count as use. Receiving money does not restart the clock.</li>
-        <li>The network does not look at Soroban tokens, contract positions or claimable balances in this transaction. An app that uses them must check them first.</li>
+        <li>The network does not look at Soroban tokens, contract positions or claimable balances in this transaction. An app that uses them must check them first. For contract tokens the library has a ready check, <code>holdsContractToken</code>.</li>
         <li>It does not return the last crumbs to the user. Up to 0.01 XLM and 0.01 of a dollar token left in the account go to the app.</li>
         <li>It is not audited, and no live wallet uses it yet.</li>
       </ul>

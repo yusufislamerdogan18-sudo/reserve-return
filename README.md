@@ -1,6 +1,6 @@
 # Reserve Return
 
-**Wallet apps get back the XLM they lock for new users who never show up. The Stellar network itself refuses to close an account that still holds money or was used recently.**
+**Wallet apps get back the XLM they lock for new users who never show up. The Stellar network itself refuses to close an account that holds more than crumbs or that sent a transaction recently.**
 
 Try it on testnet. It needs Node 22.12 or newer, but no keys, no wallet and no money:
 
@@ -9,13 +9,15 @@ npm ci
 npm run demo
 ```
 
-In under two minutes it opens five accounts, tries to close all of them and prints the network's answers. `npm run web` is the same demo in your browser.
+In about two minutes it opens five accounts, tries to close all of them and prints the network's answers. `npm run web` is the same demo in your browser.
+
+![The browser demo after a user never came back: the network closed the account and the app has 0 XLM locked](docs/demo.jpg)
 
 ## The problem
 
-Every Stellar account needs a small deposit in XLM, the reserve. A wallet app can pay it for a new user: 1.5 XLM for an account that can hold one token such as USDC. If the user never comes back, that XLM stays locked. Only the user's key can close the account, and Stellar's own way to stop paying fails on an empty account with `op_low_reserve` ([why.test.ts](test/network/why.test.ts)).
+Every Stellar account needs a small deposit in XLM, the reserve. A wallet app can pay it for a new user: 1.5 XLM for an account that can hold one token such as USDC. If the user never comes back, that XLM stays locked. The app has no key that can close the account, and Stellar's own way to stop paying fails on an empty account with `op_low_reserve` ([why.test.ts](test/network/why.test.ts)).
 
-**How much is locked:** we estimate 1.1 million accounts and 1.7 million XLM on mainnet. These are accounts that an app paid for, that hold at most crumbs, that nobody has used for 90 days, and that only their user can close. You can check this: `npm run report` takes a random sample of 2,000 accounts, read-only ([how we counted](docs/numbers.md)).
+**How much is locked:** we estimate 1.1 million accounts and 1.7 million XLM on mainnet. These are accounts that an app paid for, that hold at most crumbs, that nobody has used for 90 days, and that no other key can close. About nine in ten of them were opened by one app. You can check this: `npm run report` takes a random sample of 2,000 accounts, read-only ([how we counted](docs/numbers.md)).
 
 ## What it does
 
@@ -27,7 +29,7 @@ The user signs a closing transaction on day one, together with the account openi
 | only has crumbs or spam left (up to 0.01 XLM and 0.01 of a dollar token) | closed, reserve returned |
 | holds more of a token | refused |
 | holds more XLM | refused |
-| sent a transaction in the last 90 days | refused |
+| sent a transaction of its own in the last 90 days | refused |
 | is fine, but the app changed the transaction | refused |
 
 There are things the network does not see here. They are listed under [Limits](#limits).
@@ -45,9 +47,9 @@ In the other cases the network turns the transaction away without recording it, 
 
 ## What is new
 
-- **The network checks the balance, not our code.** A classic Stellar transaction has no "only if the account holds less than X". We build that check from an offer that only fits an almost empty account. There is no contract.
+- **The network checks the XLM balance, not our code.** A classic Stellar transaction has no "only if the account holds less than X". We build that check from an offer that only fits an almost empty account. There is no contract.
 - **One signing lasts.** The user signs once, before the app pays. Normal use does not cancel the closing; it only starts the 90 days again.
-- **Closing is not the end.** Since Protocol 26 in 2026 ([CAP-73](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0073.md)), a payment from a contract opens a closed address again by itself. We tried it: the same key works, the old closings do not, and a claimable balance that was waiting is still there ([return.test.ts](test/network/return.test.ts)).
+- **Closing is not the end.** Since Protocol 26 in 2026 ([CAP-73](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0073.md)), a contract that pays at least 1 XLM to a closed address opens it again. We tried it: the same key works, the old closings do not, and a claimable balance that was waiting is still there ([return.test.ts](test/network/return.test.ts)). Other payments to a closed address fail until then, as they do for any address without an account.
 
 ## Who it is for
 
@@ -73,7 +75,7 @@ const reply = acceptOpening(offer, userKeys, policy);
 const answer = await openAccount(horizon, offer, reply, policy, { sponsor: sponsorKeys, save });
 
 // server, once a day: close what nobody used
-for await (const result of sweep(horizon, records, policy, keys)) if (result.action === "gone") await db.delete(result.account);
+for await (const result of sweep(horizon, records, policy, keys)) if (result.action === "gone") await db.delete(recordId(result));
 ```
 
 [docs/wallet.md](docs/wallet.md) has the one-time setup, the policy both sides share, and what to tell the user. [examples/wallet-app.ts](examples/wallet-app.ts) is a small wallet app in one file; run it with `npm run example`.
@@ -86,7 +88,7 @@ for await (const result of sweep(horizon, records, policy, keys)) if (result.act
 
 A payment signed in advance has a fixed amount. So if token crumbs are left, the app first adds what is missing to make exactly 0.01, and the closing sends that 0.01 back.
 
-The user can cancel every closing with one transaction (`buildOptOut`).
+The user can cancel every closing with one transaction (`buildOptOut`). If the account holds no XLM, the app has to pay its fee.
 
 ## Limits
 

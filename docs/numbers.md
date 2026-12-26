@@ -9,15 +9,20 @@ On 26 December 2026, 2,651,116 mainnet accounts could hold USDC. We looked at 2,
 - somebody else pays its reserve,
 - it holds at most 0.01 XLM and at most 0.01 of any token, and has no other entries,
 - its user has sent no transaction for 90 days (if they never sent one: nothing in the account changed for 90 days),
-- all keys other than the user's own are together too weak to close it.
+- all keys other than the account's own are together too weak to close it.
 
 From the sample we estimate about 1,120,000 such accounts, give or take 57,000 (95% range of the sample), with about 1,720,000 XLM locked. Accounts that cannot hold USDC are not counted.
+
+Two things to know about this number:
+
+- **It is mostly one app.** About 9 in 10 of these accounts were opened by one address, GAUA...PNJU in the table below. We do not know whose it is; it has no entry in the Stellar Expert directory.
+- **The ledger shows which keys can close an account, not who keeps them.** An app that holds its users' keys can close their accounts itself and does not need this. The directory lists GC3X...4HWR below as Decaf, with the tag "custodian".
 
 ## One sponsor
 
 `npm run report -- <address>` looks at 200 random accounts of one app:
 
-| Sponsor | XLM locked in total | Idle for 90 days and empty | Same, but with token crumbs | Only the user's key can close |
+| Sponsor | XLM locked in total | Idle for 90 days and empty | Same, but with token crumbs | No other key can close |
 |---|---|---|---|---|
 | [GAUA...PNJU](https://stellar.expert/explorer/public/account/GAUA7XL5K54CC2DDGP77FJ2YBHRJLT36CPZDXWPM6MP7MANOGG77PNJU) | 2,168,411 | 68% | 5% | 100% |
 | [GC3X...4HWR](https://stellar.expert/explorer/public/account/GC3XQ7GM6XO36MORCS2SRHHEC2G52FMO4FHPLKUG76EKMTF73ZRH4HWR) | 82,226 | 91% | 0% | 100% |

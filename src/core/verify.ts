@@ -1,5 +1,5 @@
 import { Account, Keypair, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
-import { buildClosing, SEQUENCE_GAP } from "./closing.ts";
+import { buildClosing, CLOSINGS, SEQUENCE_GAP } from "./closing.ts";
 import { hashHex } from "./network.ts";
 import { buildOpening } from "./opening.ts";
 import type { ClosingRecord, Policy } from "./types.ts";
@@ -41,15 +41,17 @@ export function verifyClosing(xdr: string, user: string, openedAt: bigint, polic
   const n = Number(offset / SEQUENCE_GAP);
   const crumbs = [false, true].find((c) => hashHex(buildClosing(user, openedAt, n, policy, c)) === hashHex(tx));
   if (crumbs === undefined) return { ok: false, reason: "Transaction does more, less or something other than the agreed closing" };
-  if (!tx.signatures.some((s) => Keypair.fromPublicKey(user).verify(tx.hash(), s.signature))) {
-    return { ok: false, reason: "The user did not sign this closing" };
+  // The network refuses a transaction with one signature too many, or with a wrong hint on the right one.
+  const key = Keypair.fromPublicKey(user), [signed, ...others] = tx.signatures;
+  if (!signed || others.length || String(signed.hint.value) !== String(key.signatureHint()) || !key.verify(tx.hash(), signed.signature)) {
+    return { ok: false, reason: "The user did not sign this closing, or it carries more than their signature" };
   }
   return { ok: true, closing: n, crumbs };
 }
 
 /** App side: are all closings there, in order, for both kinds of account? Returns what is wrong, if anything. */
 export function problemWith(record: ClosingRecord, policy: Policy): string | undefined {
-  if (!record.closings.length || record.closings.length !== record.crumbClosings.length) return "Closings are missing";
+  if (record.closings.length !== CLOSINGS || record.crumbClosings.length !== CLOSINGS) return `Closings are missing: expected ${CLOSINGS} of each kind`;
   for (const [crumbs, list] of [[false, record.closings], [true, record.crumbClosings]] as const) {
     for (const [i, xdr] of list.entries()) {
       const verdict = verifyClosing(xdr, record.account, BigInt(record.openedAt), policy);

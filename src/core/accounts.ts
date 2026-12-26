@@ -19,8 +19,8 @@ const read = (offer: OpeningOffer, policy: Policy): Transaction => {
 
 /**
  * App side, step 1: prepares the opening for a new address. Nothing is paid yet.
- * Keep the offer on the server for step 3. One at a time per sponsor, up to the end of step 3:
- * every opening takes the sponsor's next sequence number.
+ * Keep the offer on the server for step 3. One at a time per sponsor, up to the end of step 3, and no
+ * other transaction of the sponsor in between: every opening takes the sponsor's next sequence number.
  */
 export async function offerOpening(server: Horizon.Server, user: string, policy: Policy): Promise<OpeningOffer> {
   const [sponsor, ledger, taken] = await Promise.all([
@@ -63,12 +63,18 @@ export async function openAccount(
   return submit(server, opening);
 }
 
+/** The account this record can close. Undefined: not opened yet, closed, or the address was opened in some other way. */
+export async function openedAccount(server: Horizon.Server, record: ClosingRecord): Promise<Horizon.AccountResponse | undefined> {
+  const account = await findAccount(server, record.account);
+  return account && BigInt(account.sequence) >= BigInt(record.openedAt) ? account : undefined;
+}
+
 /** After a lost reply: waits until the opening shows up or can no longer land (its ledger limit). */
 export async function openingLanded(server: Horizon.Server, record: ClosingRecord): Promise<boolean> {
   const lastLedger = Number(BigInt(record.openedAt) >> 32n);
   for (;;) {
     const ledger = await latestLedger(server); // read before the account, so a late opening is not missed
-    if (await findAccount(server, record.account)) return true;
+    if (await openedAccount(server, record)) return true;
     if (ledger > lastLedger) return false;
     await new Promise((done) => setTimeout(done, 1000));
   }

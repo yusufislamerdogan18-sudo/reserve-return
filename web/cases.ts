@@ -11,6 +11,10 @@ export interface Case {
   /** Name of the transaction, used in its link and messages. */
   sent?: string;
   sending?: string;
+  /** Usual time of the step, if it is not about 6 seconds. */
+  seconds?: number;
+  /** What came out of the transaction, when its link alone does not say it. */
+  outcome?: string;
   ifClosed?: string;
   ifRefused: string;
 }
@@ -51,5 +55,15 @@ export const CASES: readonly Case[] = [
     sent: "user's transaction",
     sending: "The user sends a transaction",
     ifRefused: "The user keeps the account. The app's 1.5 XLM stays locked.",
+  },
+  {
+    label: "A stranger tries to block it",
+    send: async (app) => (await app.strangerBlocks()).hash,
+    sent: "offer",
+    sending: "A stranger places an offer to block the closing",
+    seconds: 10,
+    outcome: "The network refused the stranger's offer.",
+    ifClosed: "The network had refused the stranger's offer, so nothing stood in the way.",
+    ifRefused: "The account stays open.",
   },
 ];

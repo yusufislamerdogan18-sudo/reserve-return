@@ -5,7 +5,7 @@
 import { Asset, Horizon, Keypair, Networks, TransactionBuilder } from "@stellar/stellar-sdk";
 import {
   acceptOpening, checkGuardIssuer, type ClosingRecord, DEFAULT_DUST, guardIssuerOperations, offerOpening, openAccount, openingLanded,
-  type OpeningOffer, type OpeningReply, type Policy, sweep,
+  type OpeningOffer, type OpeningReply, type Policy, recordId, sweep,
 } from "reserve-return";
 
 const horizon = new Horizon.Server("https://horizon-testnet.stellar.org");
@@ -50,7 +50,7 @@ const appServer = {
     if (!offer) throw new Error("Sign up first");
     const reply = JSON.parse(message) as OpeningReply;
     let saved = false;
-    const save = (record: ClosingRecord) => { this.records.set(address, JSON.stringify(record)); saved = true; };
+    const save = (record: ClosingRecord) => { this.records.set(recordId(record), JSON.stringify(record)); saved = true; };
     try {
       return (await openAccount(horizon, offer, reply, policy, { sponsor, save })).accepted;
     } catch (error) {
@@ -63,7 +63,7 @@ const appServer = {
   async closeUnused() {
     const records = [...this.records.values()].map((record) => JSON.parse(record));
     for await (const result of sweep(horizon, records, policy, { sponsor, guardIssuer })) {
-      if (result.action === "gone") this.records.delete(result.account); // closed last time, or never opened
+      if (result.action === "gone") this.records.delete(recordId(result)); // closed last time, or never opened
       console.log("  ", result.account.slice(0, 6), JSON.stringify(result.action === "skipped" ? result.status : result));
     }
   },

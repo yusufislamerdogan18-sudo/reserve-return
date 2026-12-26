@@ -2,7 +2,7 @@
 export {
   acceptOpening, offerOpening, openAccount, openingLanded, type OpeningOffer, type OpeningReply,
 } from "./core/accounts.ts";
-export { buildOptOut, usedNow } from "./core/closing.ts";
+export { buildOptOut, recordId, usedNow } from "./core/closing.ts";
 export { holdsContractToken } from "./core/contracts.ts";
 export { checkGuardIssuer, guardIssuerOperations } from "./core/guard-issuer.ts";
 export type { Submission } from "./core/network.ts";

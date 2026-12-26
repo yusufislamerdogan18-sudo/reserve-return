@@ -8,7 +8,7 @@ import type { ClosingRecord, Policy } from "./types.ts";
 /** Room left for the user's own transactions between two closings. */
 export const SEQUENCE_GAP = 1_000_000n;
 /** A closing the network rejects is used up, so the user signs a few. */
-export const DEFAULT_CLOSINGS = 3;
+export const CLOSINGS = 3;
 
 /** Place of the guard offer among a closing's operations. Its answer is about the user's XLM. */
 export const GUARD_OFFER = 4;
@@ -65,16 +65,20 @@ export function buildClosing(user: string, openedAt: bigint, n: number, policy: 
 }
 
 /** User side: sign the closings once, together with the opening. */
-export function signClosings(
-  user: Keypair, openedAt: bigint, policy: Policy, count = DEFAULT_CLOSINGS,
-): ClosingRecord {
-  const sign = (crumbs: boolean) => Array.from({ length: count }, (_, i) => {
+export function signClosings(user: Keypair, openedAt: bigint, policy: Policy): ClosingRecord {
+  const sign = (crumbs: boolean) => Array.from({ length: CLOSINGS }, (_, i) => {
     const tx = buildClosing(user.publicKey(), openedAt, i + 1, policy, crumbs);
     tx.sign(user);
     return tx.toXDR();
   });
   return { account: user.publicKey(), openedAt: openedAt.toString(), closings: sign(false), crumbClosings: sign(true) };
 }
+
+/**
+ * The key to store a record under. An address that was closed and opened again has an old and a new
+ * record for a while. With the address alone as the key, deleting the old one could hit the new one.
+ */
+export const recordId = ({ account, openedAt }: Pick<ClosingRecord, "account" | "openedAt">): string => `${account}-${openedAt}`;
 
 /** The first signed closing the account's current sequence has not passed. */
 export function nextClosing(record: ClosingRecord, sequence: bigint, policy: Policy, crumbs = false): Transaction | undefined {

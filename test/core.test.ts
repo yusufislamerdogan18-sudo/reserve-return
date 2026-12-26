@@ -1,9 +1,9 @@
 import { Account, Asset, type Horizon, Keypair, Networks, NotFoundError, Operation, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import {
-  classify, DAY, accountStatus, type AccountView, buildClosing, buildOptOut, explain, amountToStroops, DEFAULT_DUST, guardAmount, INT64_MAX,
+  classify, DAY, accountStatus, type AccountView, buildClosing, type ClosingRecord, buildOptOut, explain, amountToStroops, DEFAULT_DUST, guardAmount, INT64_MAX,
   nextClosing, planOpenedAt, buildOpening, type Policy, prepareSubmission, SEQUENCE_GAP, signClosings, stroopsToAmount, verifyClosing, verifyOpening, crumbTopUps, problemWith,
-  acceptOpening, GUARD_OFFER, openAccount, sponsorProblem, onlyUserCanClose, type OpeningOffer, type OpeningReply, sweep,
+  acceptOpening, GUARD_OFFER, openAccount, openingLanded, recordId, sponsorProblem, noOtherKeyCanClose, type OpeningOffer, type OpeningReply, sweep,
 } from "../src/core/index.ts";
 
 const user = Keypair.random(), sponsor = Keypair.random(), guardIssuer = Keypair.random();
@@ -132,10 +132,23 @@ describe("verifyClosing", () => {
   it("refuses a closing somebody else signed", () => {
     expect(check(buildClosing(user.publicKey(), openedAt, 1, policy), sponsor)).toMatchObject({ ok: false, reason: expect.stringContaining("did not sign") });
   });
+  it("refuses signatures the network would trip over", () => {
+    const closing = () => buildClosing(user.publicKey(), openedAt, 1, policy);
+    const extra = closing();
+    extra.sign(Keypair.random());
+    expect(check(extra).ok).toBe(false);
+    const wrongHint = closing();
+    wrongHint.sign(user);
+    wrongHint.signatures[0]!.hint.value[0]! ^= 1;
+    expect(verifyClosing(wrongHint.toXDR(), user.publicKey(), openedAt, policy).ok).toBe(false);
+    expect(verifyClosing(closing().toXDR(), user.publicKey(), openedAt, policy).ok).toBe(false); // none at all
+  });
   it("finds what is wrong with a whole record before the app pays", () => {
     const record = signClosings(user, openedAt, policy);
     expect(problemWith(record, policy)).toBeUndefined();
     expect(problemWith({ ...record, crumbClosings: [] }, policy)).toContain("missing");
+    expect(problemWith({ ...record, closings: record.closings.slice(1), crumbClosings: record.crumbClosings.slice(1) }, policy)).toContain("missing");
+    expect(problemWith({ ...record, closings: [...record.closings, ...record.closings] }, policy)).toContain("expected 3");
     expect(problemWith({ ...record, closings: [...record.closings].reverse() }, policy)).toContain("order");
     expect(problemWith({ ...record, crumbClosings: record.closings }, policy)).toContain("order");
     const strict = { ...policy, tokens: [{ asset: usd, dust: 0n }] };
@@ -195,6 +208,15 @@ describe("accountStatus", () => {
     expect(sponsorProblem(app("9.0000000", { ...line, balance: "0.0099998" }), policy, crumbs)).toContain("needs a little USD");
     expect(sponsorProblem(app("9.0000000", { ...line, balance: "100.0000000" }), policy, full)).toContain("trustline is full");
   });
+  it("does not spend a signature on crumbs a trustline cannot send back", () => {
+    const line = (amount: string, over: object) => accountStatus(view({ balances: [{ ...balance("USD", amount), ...over }] }), rules, 9999);
+    expect(line("0.0000001", { is_authorized: true, limit: "0.0100000" }).state).toBe("ready");
+    expect(line("0.0000001", { is_authorized: false })).toMatchObject({ state: "in-use", reason: expect.stringContaining("frozen") });
+    expect(line("0.0000001", { limit: "0.0050000" }).state).toBe("in-use");
+    expect(line("0.0000000", { is_authorized: false }).state).toBe("ready"); // an empty trustline can go
+    const app = view({ balances: [balance(undefined, "9.0000000"), { ...balance("USD", "1.0000000"), limit: "100.0000000", is_authorized: false }] });
+    expect(sponsorProblem(app, policy, view({ balances: [balance("USD", "0.0000001")] }))).toContain("frozen");
+  });
   it("tops crumbs up to exactly the limit", () => {
     const left = (amount: string) => crumbTopUps(view({ balances: [balance("USD", amount)] }), rules).map((t) => t.stroops);
     expect(left("0.0000001")).toEqual([99_999n]);
@@ -215,6 +237,10 @@ describe("explain", () => {
     [{ operations: ["op_low_reserve"] }, "app's account is short of XLM"],
     [{ operations: ["op_immutable_set"] }, "immutable"],
     [{ operations: [...Array(12).fill("op_success"), "op_line_full"] }, "app's own trustline is full"],
+    [{ transaction: "tx_failed", operations: ["op_line_full"] }, "receiving trustline is full"], // a top-up, not a closing
+    [{ transaction: "tx_bad_seq" }, "faster"],
+    [{ inner_transaction: "tx_bad_seq", transaction: "tx_fee_bump_inner_failed" }, "already used or cancelled"],
+    [{ transaction: "tx_too_late" }, "too late"],
   ])("%j", (codes, text) => expect(explain(codes)).toContain(text));
   it("knows where the guard offer is", () => {
     expect(buildClosing(user.publicKey(), openedAt, 1, policy).operations[GUARD_OFFER]!.type).toBe("manageSellOffer");
@@ -251,8 +277,8 @@ describe("report", () => {
   });
   it("knows whether other keys are enough to close an account", () => {
     const withOther = (own: number, other: number, high_threshold: number) =>
-      onlyUserCanClose({ ...base, signers: [{ key: "G", weight: own }, { key: "S", weight: other }], thresholds: { high_threshold } });
-    expect(onlyUserCanClose(base)).toBe(true);
+      noOtherKeyCanClose({ ...base, signers: [{ key: "G", weight: own }, { key: "S", weight: other }], thresholds: { high_threshold } });
+    expect(noOtherKeyCanClose(base)).toBe(true);
     expect(withOther(1, 1, 0)).toBe(false);
     expect(withOther(0, 1, 1)).toBe(false);
     expect(withOther(2, 1, 2)).toBe(true);
@@ -313,13 +339,42 @@ describe("opening between two parties", () => {
   });
 });
 
-it("a sweep goes on after an account it could not read, and waits for one that may still open", async () => {
-  const server = {
+describe("sweep", () => {
+  const at = (ledger: number) => (BigInt(ledger) << 32n).toString();
+  /** A server at ledger 7 that knows only these accounts. */
+  const network = (accounts: Record<string, string | Error>) => ({
     ledgers: () => ({ order: () => ({ limit: () => ({ call: async () => ({ records: [{ sequence: 7 }] }) }) }) }),
-    loadAccount: async (address: string) => { throw address === "a" ? new Error("outage") : new NotFoundError("gone", {} as never); },
-  } as unknown as Horizon.Server;
-  const records = ["a", "b", "c"].map((account) => ({ account, openedAt: ((account === "c" ? 8n : 7n - 1n) << 32n).toString(), closings: [], crumbClosings: [] }));
-  const actions = [];
-  for await (const { account, action } of sweep(server, records, policy, { sponsor, guardIssuer })) actions.push([account, action]);
-  expect(actions).toEqual([["a", "failed"], ["b", "gone"], ["c", "skipped"]]);
+    loadAccount: async (address: string) => {
+      const sequence = accounts[address];
+      if (sequence instanceof Error) throw sequence;
+      if (!sequence) throw new NotFoundError("gone", {} as never);
+      return { sequence, subentry_count: 1, balances: [{ asset_type: "native", balance: "5.0000000" }] };
+    },
+  }) as unknown as Horizon.Server;
+  const run = async (server: Horizon.Server, records: ClosingRecord[]) => {
+    const results = [];
+    for await (const result of sweep(server, records, policy, { sponsor, guardIssuer })) results.push(result);
+    return results;
+  };
+  const record = (account: string, ledger: number): ClosingRecord => ({ account, openedAt: at(ledger), closings: [], crumbClosings: [] });
+
+  it("goes on after an account it could not read, and waits for one that may still open", async () => {
+    const results = await run(network({ a: new Error("outage") }), [record("a", 6), record("b", 6), record("c", 8)]);
+    expect(results.map(({ account, action }) => [account, action])).toEqual([["a", "failed"], ["b", "gone"], ["c", "skipped"]]);
+  });
+  it("tells an old record from the new one after a user came back", async () => {
+    const address = user.publicKey(), before = signClosings(user, 3n << 32n, policy), now = signClosings(user, 6n << 32n, policy);
+    const db = new Map([before, now].map((r) => [recordId(r), r]));
+    expect(db.size).toBe(2);
+    const results = await run(network({ [address]: now.openedAt }), [...db.values()]);
+    expect(results.map(({ action }) => action)).toEqual(["out-of-closings", "skipped"]);
+    db.delete(recordId(results[0]!));
+    expect([...db.values()]).toEqual([now]);
+  });
+  it("is not fooled by an account that somebody else opened at the same address", async () => {
+    const server = network({ a: at(5) });
+    expect(await run(server, [record("a", 6)])).toMatchObject([{ action: "gone", openedAt: at(6) }]);
+    expect(await openingLanded(server, record("a", 6))).toBe(false);
+    expect(await openingLanded(server, record("a", 5))).toBe(true);
+  });
 });
