@@ -77,6 +77,7 @@
       </div>
       <ul>
         <li>It does not free XLM that is already locked. It works for accounts opened with it.</li>
+        <li>Only transactions sent from the user's own account count as use. Receiving money does not restart the clock.</li>
         <li>The network does not look at Soroban tokens, contract positions or claimable balances in this transaction. An app that uses them must check them first.</li>
         <li>It does not return the last crumbs to the user. Up to 0.01 XLM and 0.01 of a dollar token left in the account go to the app.</li>
         <li>It is not audited, and no live wallet uses it yet.</li>

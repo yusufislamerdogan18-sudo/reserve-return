@@ -9,6 +9,9 @@ export const SEQUENCE_GAP = 1_000_000n;
 /** A closing the network rejects is used up, so the user signs a few. */
 export const DEFAULT_CLOSINGS = 3;
 
+/** Place of the guard offer among a closing's operations. Its answer is about the user's XLM. */
+export const GUARD_OFFER = 4;
+
 export const guardAsset = (policy: Policy): Asset => new Asset("GUARD", policy.guardIssuer);
 
 /**

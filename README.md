@@ -12,7 +12,7 @@ The network itself checks the account when the app tries to close it:
 | only has crumbs or spam left (up to 0.01 XLM and 0.01 of a dollar token) | closed, reserve returned |
 | holds more of a token | refused |
 | holds more XLM | refused |
-| sent a transaction in the last 90 days | refused |
+| sent a transaction from its own account in the last 90 days | refused |
 | is fine, but the app changed the transaction | refused |
 
 There are things the network does not see here, such as Soroban-only tokens. They are listed under [Limits](#limits).
@@ -99,7 +99,7 @@ for await (const result of sweep(horizon, db.records(), policy, { sponsor: spons
 ## How it works
 
 1. **Open.** The user's side checks the opening the app prepared, then signs it together with three closings, each in two versions: for an empty account and for one with token crumbs. The app checks the closings, then opens the account and pays the reserves ([accounts.ts](src/core/accounts.ts), [opening.ts](src/core/opening.ts), [verify.ts](src/core/verify.ts)).
-2. **Wait.** Normal use keeps the closing valid but restarts the 90 days (`minSeqAge`, CAP-21).
+2. **Wait.** A transaction from the user's account keeps the closing valid but restarts the 90 days (`minSeqAge`, CAP-21).
 3. **Close.** The closing ([closing.ts](src/core/closing.ts)) places an offer that only fits an account with almost no XLM ([guard.ts](src/core/guard.ts)), removes it, removes the app's trustlines and merges the account. If token crumbs are left, the app first tops them up to exactly 0.01, and the closing sends that 0.01 back, because a payment signed in advance has a fixed amount. If any step fails, the account keeps everything it had.
 
 There is no contract. The app stores six signed transactions per user (three attempts, two versions each) and runs a regular `sweep`. The user keeps the only key and can cancel every closing with one transaction (`buildOptOut`); while the account holds no XLM, someone else has to pay that fee.
@@ -109,8 +109,9 @@ There is no contract. The app stores six signed transactions per user (three att
 - It works for accounts opened with it. It cannot free XLM that is already locked.
 - The network does not look at Soroban-only tokens, contract positions or claimable balances in this transaction. An app that uses those must check them itself before closing.
 - Closing an account has to send its last XLM somewhere: up to 0.01 XLM goes to the sponsor. So do token crumbs, up to a limit the app sets per token (`dust`). The user agrees to both limits by signing.
-- A closing that the network refuses because of a balance is used up, costs the app a fee and restarts the 90 days. The user signs three, and `sweepOne` checks the account first so that this stays rare.
-- If the user removes the app's trustline, or anyone sends the account more than the limits, it stays open. A stranger can do that on purpose for about a cent per account. Nobody can block all accounts through the guard token, because nobody else can hold it ([outsider.test.ts](test/network/outsider.test.ts)).
-- Receiving money does not restart the 90 days, but holding it blocks the closing.
+- A closing that fails on the ledger is used up, costs the app a fee and restarts the 90 days. The user signs three, and `sweep` looks at both the user's and the app's account first so that this stays rare. The app's account needs about 1 spare XLM while a closing runs, and a little of each token to close accounts with crumbs.
+- If the user removes the app's trustline, or anyone sends the account more than the limits, it stays open. A stranger can do that on purpose for less than a cent per account. It is even cheaper if the account has token crumbs and the stranger adds another one in the seconds between the app's top-up and the closing. Nobody gains or loses the user's money that way; the XLM stays locked, as it does today.
+- Nobody can block all accounts through the guard token, because nobody else can hold it ([outsider.test.ts](test/network/outsider.test.ts)). This depends on the setup: create its issuer with `guardIssuerOperations` and run `checkGuardIssuer` before the first user.
+- Only transactions whose source is the user's account count as use. If the app wraps a user's payment in a transaction of its own, or the user only receives money, the 90 days do not restart. Money in the account still blocks the closing.
 - The network would also close an empty account to which the user added a second signer. `sweepOne` skips such accounts to be safe.
 - Built and tested on testnet. Not audited, and not used by a wallet yet.

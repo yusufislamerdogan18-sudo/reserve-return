@@ -7,7 +7,13 @@ export interface AccountView {
   /** Unix seconds of the last transaction the user sent. Missing means never. */
   sequence_time?: string;
   subentry_count: number;
-  balances: { asset_type: string; asset_code?: string; asset_issuer?: string; balance: string }[];
+  num_sponsoring?: number;
+  num_sponsored?: number;
+  flags?: { auth_immutable: boolean };
+  balances: {
+    asset_type: string; asset_code?: string; asset_issuer?: string; balance: string;
+    limit?: string; buying_liabilities?: string; selling_liabilities?: string;
+  }[];
 }
 
 export type Status =
@@ -16,9 +22,9 @@ export type Status =
   | { state: "waiting"; secondsLeft: number }
   | { state: "in-use"; reason: string };
 
-const balanceOf = (account: AccountView, { asset }: AppToken): bigint => amountToStroops(
-  account.balances.find((b) => b.asset_code === asset.getCode() && b.asset_issuer === asset.getIssuer())?.balance ?? "0",
-);
+const lineOf = (account: AccountView, { asset }: AppToken) =>
+  account.balances.find((b) => b.asset_code === asset.getCode() && b.asset_issuer === asset.getIssuer());
+const balanceOf = (account: AccountView, token: AppToken): bigint => amountToStroops(lineOf(account, token)?.balance ?? "0");
 
 /** True if some app token is left, and no more of any than its dust limit. */
 export function hasCrumbs(account: AccountView, policy: Policy): boolean {
@@ -45,6 +51,33 @@ export function accountStatus(account: AccountView, policy: Policy, now: number)
   if (account.subentry_count !== policy.tokens.length) {
     return { state: "in-use", reason: "has entries the app did not open, or closed one it did" };
   }
+  if (account.flags?.auth_immutable) return { state: "in-use", reason: "was made immutable by the user, so Stellar never closes it" };
   const secondsLeft = Number(account.sequence_time ?? 0) + policy.idleSeconds - now;
   return secondsLeft > 0 ? { state: "waiting", secondsLeft } : { state: "ready", crumbs: hasCrumbs(account, policy) };
+}
+
+const RESERVE = 5_000_000n; // 0.5 XLM per entry
+/** While a closing runs, the sponsor pays the reserve of the guard trustline and its offer. */
+const SPARE_XLM = 2n * RESERVE + 100_000n; // and some fees
+
+/**
+ * Is the app's own account ready to close accounts? A closing that fails because the app is
+ * short of something uses up one of the user's signatures, so we look before sending.
+ */
+export function sponsorProblem(sponsor: AccountView, policy: Policy, account?: AccountView): string | undefined {
+  const xlm = sponsor.balances.find((b) => b.asset_type === "native");
+  const entries = BigInt(2 + sponsor.subentry_count + (sponsor.num_sponsoring ?? 0) - (sponsor.num_sponsored ?? 0));
+  const spare = amountToStroops(xlm?.balance ?? "0") - amountToStroops(xlm?.selling_liabilities ?? "0") - entries * RESERVE;
+  if (spare < SPARE_XLM) return "The app's account needs about 1 spare XLM to run a closing";
+  if (!account || !hasCrumbs(account, policy)) return undefined;
+  for (const token of policy.tokens) {
+    if (token.dust === 0n || token.asset.getIssuer() === policy.sponsor) continue;
+    const code = token.asset.getCode(), line = lineOf(sponsor, token);
+    if (!line) return `The app's account has no ${code} trustline, so it cannot take crumbs`;
+    const topUp = token.dust - balanceOf(account, token);
+    const held = amountToStroops(line.balance);
+    if (held - amountToStroops(line.selling_liabilities ?? "0") < topUp) return `The app's account needs a little ${code} to top up crumbs`;
+    const room = amountToStroops(line.limit ?? "0") - amountToStroops(line.buying_liabilities ?? "0") - held;
+    if (room + topUp < token.dust) return `The app's ${code} trustline is full`;
+  }
 }

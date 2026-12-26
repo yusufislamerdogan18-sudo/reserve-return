@@ -7,7 +7,7 @@ const line = (text = "") => console.log(text);
 const link = (hash: string) => `${TESTNET.explorer}/tx/${hash}`;
 
 function describe(result: SweepResult): { closed: boolean; text: string; hash?: string } {
-  if (result.action !== "submitted") return { closed: false, text: result.action };
+  if (result.action !== "submitted") return { closed: false, text: result.action === "app-not-ready" ? result.reason : result.action };
   const { result: answer } = result;
   return answer.accepted
     ? { closed: true, text: "CLOSED, reserve returned", hash: answer.hash }

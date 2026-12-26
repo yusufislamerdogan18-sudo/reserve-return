@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   classify, DAY, accountStatus, type AccountView, buildClosing, buildOptOut, explain, amountToStroops, DEFAULT_DUST, guardAmount, INT64_MAX,
   nextClosing, planOpenedAt, buildOpening, type Policy, prepareSubmission, SEQUENCE_GAP, signClosings, stroopsToAmount, verifyClosing, verifyOpening, crumbTopUps, problemWith,
-  acceptOpening, openAccount, type OpeningOffer, type OpeningReply, sweep,
+  acceptOpening, GUARD_OFFER, openAccount, sponsorProblem, type OpeningOffer, type OpeningReply, sweep,
 } from "../src/core/index.ts";
 
 const user = Keypair.random(), sponsor = Keypair.random(), guardIssuer = Keypair.random();
@@ -162,6 +162,22 @@ describe("accountStatus", () => {
     expect(holding(balance("USD", "0.0100001")).state).toBe("in-use");
     expect(holding(balance("USD", "0.0000001", policy.sponsor)).state).toBe("in-use"); // same code, another issuer
   });
+  it("sees that an immutable account can never be closed", () => {
+    expect(accountStatus(view({ flags: { auth_immutable: true } }), rules, 9999)).toMatchObject({ state: "in-use", reason: expect.stringContaining("immutable") });
+  });
+  it("looks at the app's own account before it spends a signature", () => {
+    const line = { ...balance("USD", "1.0000000"), limit: "100.0000000" };
+    const app = (xlm: string, ...lines: AccountView["balances"]) => view({ subentry_count: 1, num_sponsoring: 3, balances: [balance(undefined, xlm), ...lines] });
+    const crumbs = view({ balances: [balance("USD", "0.0000001")] }), full = view({ balances: [balance("USD", "0.0100000")] });
+    // 2 + 1 + 3 entries lock 3 XLM; a closing needs 1.01 more for a moment
+    expect(sponsorProblem(app("4.0100000"), policy)).toBeUndefined();
+    expect(sponsorProblem(app("4.0099999"), policy)).toContain("spare XLM");
+    expect(sponsorProblem(app("9.0000000"), policy, view())).toBeUndefined(); // no crumbs, no token needed
+    expect(sponsorProblem(app("9.0000000", line), policy, crumbs)).toBeUndefined();
+    expect(sponsorProblem(app("9.0000000"), policy, crumbs)).toContain("no USD trustline");
+    expect(sponsorProblem(app("9.0000000", { ...line, balance: "0.0099998" }), policy, crumbs)).toContain("needs a little USD");
+    expect(sponsorProblem(app("9.0000000", { ...line, balance: "100.0000000" }), policy, full)).toContain("trustline is full");
+  });
   it("tops crumbs up to exactly the limit", () => {
     const left = (amount: string) => crumbTopUps(view({ balances: [balance("USD", amount)] }), rules).map((t) => t.stroops);
     expect(left("0.0000001")).toEqual([99_999n]);
@@ -179,7 +195,13 @@ describe("explain", () => {
     [{ operations: ["op_invalid_limit", "op_has_sub_entries"] }, "token balance, or its trustline is gone"],
     [{ inner_transaction: "tx_bad_minseq_age_or_gap" }, "idle long enough"],
     [{ transaction: "tx_something_new" }, "tx_something_new"],
+    [{ operations: ["op_low_reserve"] }, "app's account is short of XLM"],
+    [{ operations: ["op_immutable_set"] }, "immutable"],
+    [{ operations: [...Array(12).fill("op_success"), "op_line_full"] }, "app's own trustline is full"],
   ])("%j", (codes, text) => expect(explain(codes)).toContain(text));
+  it("knows where the guard offer is", () => {
+    expect(buildClosing(user.publicKey(), openedAt, 1, policy).operations[GUARD_OFFER]!.type).toBe("manageSellOffer");
+  });
 
   const seen = (...balances: AccountView["balances"]) => ({ sequence: "1", subentry_count: 1, balances });
   it("names the token when the account was read before the refusal", () => {

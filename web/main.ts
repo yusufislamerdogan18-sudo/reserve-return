@@ -254,6 +254,8 @@ const askNetwork = (account: UserAccount, label: string): Step => async () => {
     state.answer = closed(account, label, hash);
   } else if (sweep.action === "submitted") {
     state.answer = sweep.result.accepted ? closed(account, label, sweep.result.hash) : refused(account, label, sweep.result);
+  } else if (sweep.action === "app-not-ready") {
+    throw new Error(sweep.reason);
   } else {
     throw new Error("The signed closings for this account are used up. Open another account.");
   }
@@ -264,7 +266,9 @@ const askNetwork = (account: UserAccount, label: string): Step => async () => {
   $("answer").scrollIntoView({ block: "nearest" });
 };
 
-function closed(account: UserAccount, label: string, hash: string): Answer {
+function closed(account: UserAccount, picked: string, hash: string): Answer {
+  // A slow network can let the idle time pass before the closing arrives.
+  const label = account.picked?.lastMoment ? "Used it, then left it idle" : picked;
   account.settled = true;
   state.stale = true;
   return {

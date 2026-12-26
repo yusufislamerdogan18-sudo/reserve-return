@@ -1,3 +1,4 @@
+import { GUARD_OFFER } from "./closing.ts";
 import type { AccountView } from "./status.ts";
 
 export interface ResultCodes {
@@ -14,6 +15,9 @@ const trim = (amount: string) => amount.replace(/\.?0+$/, "");
  */
 export function explain(codes: ResultCodes, account?: AccountView): string {
   const ops = codes.operations ?? [];
+  if (ops.includes("op_low_reserve")) return "The app's account is short of XLM for the guard's reserve";
+  if (ops.includes("op_immutable_set")) return "The user made the account immutable, so Stellar never closes it";
+  if (ops.indexOf("op_line_full") > GUARD_OFFER) return "The app's own trustline is full";
   if (ops.includes("op_line_full")) {
     const xlm = account?.balances.find((b) => b.asset_type === "native");
     return `The account holds ${xlm ? `${trim(xlm.balance)} XLM, more than` : "XLM above"} the dust limit`;

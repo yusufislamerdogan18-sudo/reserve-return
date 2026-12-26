@@ -15,20 +15,26 @@ export type Submission =
 export const hashHex = (tx: Transaction | FeeBumpTransaction): string =>
   Array.from(tx.hash(), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
-/** The network turned the transaction away for reasons that say nothing about the account. */
-const NOT_AN_ANSWER = ["tx_insufficient_fee", "tx_internal_error"];
+/** The network turned the transaction away for reasons that say nothing about the user's account. */
+const NOT_AN_ANSWER: Record<string, string> = {
+  tx_insufficient_fee: "The network is busy",
+  tx_internal_error: "The network had an internal error",
+  tx_insufficient_balance: "The app's account cannot pay the fee",
+};
 
 /** Submits and returns the network's answer. Only a real refusal becomes `accepted: false`. */
 export async function submit(server: Horizon.Server, tx: Transaction | FeeBumpTransaction): Promise<Submission> {
   const hash = hashHex(tx);
   try {
-    await server.submitTransaction(tx);
+    // The sponsor closes its own accounts, so a memo rule on it must not stop them.
+    await server.submitTransaction(tx, { skipMemoRequiredCheck: true });
     return { accepted: true, hash };
   } catch (error) {
     const codes = (error as { response?: { data?: { extras?: { result_codes?: ResultCodes } } } })
       .response?.data?.extras?.result_codes;
     if (!codes) throw error; // timeout or outage: the outcome is unknown, do not call it a refusal
-    if (NOT_AN_ANSWER.includes(codes.transaction ?? "")) throw new Error(`The network is busy (${codes.transaction})`, { cause: error });
+    const why = NOT_AN_ANSWER[codes.transaction ?? ""];
+    if (why) throw new Error(`${why} (${codes.transaction})`, { cause: error });
     return { accepted: false, hash, reason: explain(codes), codes };
   }
 }
