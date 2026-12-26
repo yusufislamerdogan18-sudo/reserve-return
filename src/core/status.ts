@@ -1,8 +1,15 @@
 import { amountToStroops } from "./guard.ts";
 import type { AppToken, Policy } from "./types.ts";
 
+export interface Signer { key: string; weight: number }
+
+/** Can these signers together close the account? Stellar asks for the high threshold, and always for one signature. */
+export const canClose = (signers: Signer[], thresholds: { high_threshold: number }): boolean =>
+  signers.reduce((sum, { weight }) => sum + weight, 0) >= Math.max(1, thresholds.high_threshold);
+
 /** The part of a Horizon account we need. Kept small so tests need no network. */
 export interface AccountView {
+  id?: string;
   sequence: string;
   /** Unix seconds of the last transaction the user sent. Missing means never. */
   sequence_time?: string;
@@ -10,6 +17,8 @@ export interface AccountView {
   num_sponsoring?: number;
   num_sponsored?: number;
   flags?: { auth_immutable: boolean };
+  signers?: Signer[];
+  thresholds?: { high_threshold: number };
   balances: {
     asset_type: string; asset_code?: string; asset_issuer?: string; balance: string;
     limit?: string; buying_liabilities?: string; selling_liabilities?: string;
@@ -41,7 +50,7 @@ export const crumbTopUps = (account: AccountView, policy: Policy) => policy.toke
  * Off-chain preview of what the network will answer. It exists to avoid wasting
  * a signed closing; the network's own check is what protects the user.
  */
-export function accountStatus(account: AccountView, policy: Policy, now: number): Status {
+export function accountStatus(account: AccountView, policy: Policy, nowSeconds = Math.floor(Date.now() / 1000)): Status {
   const limit = (b: AccountView["balances"][number]) => b.asset_type === "native" ? policy.dustStroops
     : policy.tokens.find(({ asset }) => asset.getCode() === b.asset_code && asset.getIssuer() === b.asset_issuer)?.dust ?? 0n;
   const held = account.balances.find((b) => amountToStroops(b.balance) > limit(b));
@@ -51,8 +60,11 @@ export function accountStatus(account: AccountView, policy: Policy, now: number)
   if (account.subentry_count !== policy.tokens.length) {
     return { state: "in-use", reason: "has entries the app did not open, or closed one it did" };
   }
+  if (account.signers && account.thresholds && !canClose(account.signers.filter(({ key }) => key === account.id), account.thresholds)) {
+    return { state: "in-use", reason: "needs more than the user's own key" };
+  }
   if (account.flags?.auth_immutable) return { state: "in-use", reason: "was made immutable by the user, so Stellar never closes it" };
-  const secondsLeft = Number(account.sequence_time ?? 0) + policy.idleSeconds - now;
+  const secondsLeft = Number(account.sequence_time ?? 0) + policy.idleSeconds - nowSeconds;
   return secondsLeft > 0 ? { state: "waiting", secondsLeft } : { state: "ready", crumbs: hasCrumbs(account, policy) };
 }
 

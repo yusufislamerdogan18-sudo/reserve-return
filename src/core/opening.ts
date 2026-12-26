@@ -19,10 +19,14 @@ export const planOpenedAt = (latestLedger: number): bigint => BigInt(latestLedge
  * The ledger limit makes a late opening fail instead of leaving an account
  * whose closings do not fit.
  */
-export function buildOpening(sponsorAccount: Account, user: string, openedAt: bigint, policy: Policy): Transaction {
+export function buildOpening(
+  sponsorAccount: Account, user: string, openedAt: bigint, policy: Policy,
+  timebounds: { minTime: string | number; maxTime: string | number } = { minTime: 0, maxTime: Math.floor(Date.now() / 1000) + 30 },
+): Transaction {
   const builder = new TransactionBuilder(sponsorAccount, {
     fee: "10000",
     networkPassphrase: policy.networkPassphrase,
+    timebounds,
   })
     .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: user }))
     .addOperation(Operation.createAccount({ destination: user, startingBalance: "0" }));
@@ -32,7 +36,6 @@ export function buildOpening(sponsorAccount: Account, user: string, openedAt: bi
   return builder
     .addOperation(Operation.endSponsoringFutureReserves({ source: user }))
     .addOperation(Operation.bumpSequence({ bumpTo: openedAt.toString(), source: user }))
-    .setTimeout(30)
     .setLedgerbounds(0, Number(openedAt >> 32n))
     .build();
 }

@@ -16,6 +16,7 @@ const trim = (amount: string) => amount.replace(/\.?0+$/, "");
 export function explain(codes: ResultCodes, account?: AccountView): string {
   const ops = codes.operations ?? [];
   if (ops.includes("op_low_reserve")) return "The app's account is short of XLM for the guard's reserve";
+  if (ops.includes("op_bad_auth")) return "The user's key alone can no longer close the account";
   if (ops.includes("op_immutable_set")) return "The user made the account immutable, so Stellar never closes it";
   if (ops.indexOf("op_line_full") > GUARD_OFFER) return "The app's own trustline is full";
   if (ops.includes("op_line_full")) {

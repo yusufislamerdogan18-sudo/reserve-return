@@ -1,6 +1,6 @@
-import { Account, type Horizon, type Keypair, NotFoundError, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Account, type Horizon, type Keypair, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { signClosings } from "./closing.ts";
-import { latestLedger, submit, type Submission } from "./network.ts";
+import { findAccount, latestLedger, submit, type Submission } from "./network.ts";
 import { buildOpening, planOpenedAt } from "./opening.ts";
 import type { ClosingRecord, Policy } from "./types.ts";
 import { problemWith, verifyOpening } from "./verify.ts";
@@ -17,9 +17,16 @@ const read = (offer: OpeningOffer, policy: Policy): Transaction => {
   return tx;
 };
 
-/** App side, step 1: prepares the opening for a new address. Nothing is paid yet. */
+/**
+ * App side, step 1: prepares the opening for a new address. Nothing is paid yet.
+ * Keep the offer on the server for step 3. One at a time per sponsor, up to the end of step 3:
+ * every opening takes the sponsor's next sequence number.
+ */
 export async function offerOpening(server: Horizon.Server, user: string, policy: Policy): Promise<OpeningOffer> {
-  const [sponsor, ledger] = await Promise.all([server.loadAccount(policy.sponsor), latestLedger(server)]);
+  const [sponsor, ledger, taken] = await Promise.all([
+    server.loadAccount(policy.sponsor), latestLedger(server), findAccount(server, user),
+  ]);
+  if (taken) throw new Error("This address already has an account");
   const openedAt = planOpenedAt(ledger);
   const source = new Account(policy.sponsor, sponsor.sequenceNumber());
   return { opening: buildOpening(source, user, openedAt, policy).toXDR(), openedAt: openedAt.toString() };
@@ -34,21 +41,25 @@ export function acceptOpening(offer: OpeningOffer, user: Keypair, policy: Policy
 }
 
 /**
- * App side, step 3: checks the closings, then pays for the account.
+ * App side, step 3: checks the closings, stores them, then pays for the account.
  *
- * It signs its own copy of the opening, never one that came back from the user.
- * Store `reply.record` first: if this throws, the outcome is unknown until `openingLanded` tells.
+ * `offer` is the copy the server kept, never one that came back from the user.
+ * `save` runs only for closings the owner of a still unused address signed, so nobody can
+ * overwrite another user's record. If this throws after `save`, ask `openingLanded` what happened.
  */
 export async function openAccount(
-  server: Horizon.Server, offer: OpeningOffer, reply: OpeningReply, sponsor: Keypair, policy: Policy,
+  server: Horizon.Server, offer: OpeningOffer, reply: OpeningReply, policy: Policy,
+  { sponsor, save }: { sponsor: Keypair; save: (record: ClosingRecord) => unknown },
 ): Promise<Submission> {
   if (reply.record.openedAt !== offer.openedAt) throw new Error("The closings are for another opening");
   const opening = read(offer, policy);
   if (!verifyOpening(opening, reply.record.account, BigInt(offer.openedAt), policy)) throw new Error("The closings are for another account");
   const problem = problemWith(reply.record, policy);
   if (problem) throw new Error(problem);
-  opening.addSignature(reply.record.account, reply.signature);
+  opening.addSignature(reply.record.account, reply.signature); // throws if it is not the user's
   opening.sign(sponsor);
+  if (await findAccount(server, reply.record.account)) throw new Error("This address already has an account");
+  await save(reply.record);
   return submit(server, opening);
 }
 
@@ -57,12 +68,7 @@ export async function openingLanded(server: Horizon.Server, record: ClosingRecor
   const lastLedger = Number(BigInt(record.openedAt) >> 32n);
   for (;;) {
     const ledger = await latestLedger(server); // read before the account, so a late opening is not missed
-    try {
-      await server.loadAccount(record.account);
-      return true;
-    } catch (error) {
-      if (!(error instanceof NotFoundError)) throw error;
-    }
+    if (await findAccount(server, record.account)) return true;
     if (ledger > lastLedger) return false;
     await new Promise((done) => setTimeout(done, 1000));
   }

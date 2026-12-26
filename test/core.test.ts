@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   classify, DAY, accountStatus, type AccountView, buildClosing, buildOptOut, explain, amountToStroops, DEFAULT_DUST, guardAmount, INT64_MAX,
   nextClosing, planOpenedAt, buildOpening, type Policy, prepareSubmission, SEQUENCE_GAP, signClosings, stroopsToAmount, verifyClosing, verifyOpening, crumbTopUps, problemWith,
-  acceptOpening, GUARD_OFFER, openAccount, sponsorProblem, type OpeningOffer, type OpeningReply, sweep,
+  acceptOpening, GUARD_OFFER, openAccount, sponsorProblem, onlyUserCanClose, type OpeningOffer, type OpeningReply, sweep,
 } from "../src/core/index.ts";
 
 const user = Keypair.random(), sponsor = Keypair.random(), guardIssuer = Keypair.random();
@@ -12,7 +12,7 @@ const policy: Policy = {
   networkPassphrase: Networks.TESTNET, sponsor: sponsor.publicKey(), guardIssuer: guardIssuer.publicKey(),
   tokens: [{ asset: usd, dust: DEFAULT_DUST }], idleSeconds: 90 * 86400, dustStroops: DEFAULT_DUST,
 };
-const openedAt = 5_000_000_000n;
+const openedAt = 5n << 32n;
 
 describe("guard", () => {
   it("leaves room for exactly the dust limit", () => {
@@ -54,6 +54,16 @@ describe("opening, as the user checks it", () => {
     expect(verifyOpening(agreed(), user.publicKey(), openedAt + 1n, policy)).toBe(false);
     expect(verifyOpening(agreed(), guardIssuer.publicKey(), openedAt, policy)).toBe(false);
     expect(verifyOpening(agreed(), user.publicKey(), openedAt, { ...policy, sponsor: guardIssuer.publicKey() })).toBe(false);
+  });
+  it("refuses a missing ledger limit, another fee, and a number that leaves no room for transactions", () => {
+    const rebuilt = (options: object) => verifyOpening(
+      TransactionBuilder.cloneFrom(agreed(), options).build(), user.publicKey(), openedAt, policy);
+    expect(rebuilt({})).toBe(true);
+    expect(rebuilt({ ledgerbounds: { minLedger: 0, maxLedger: 0 } })).toBe(false);
+    expect(rebuilt({ fee: "20000" })).toBe(false);
+    for (const at of [0n, openedAt + 1n, INT64_MAX - 3_000_000n]) {
+      expect(verifyOpening(buildOpening(sponsorAccount(), user.publicKey(), at, policy), user.publicKey(), at, policy)).toBe(false);
+    }
   });
   it("cannot land after the ledger its closings were planned for", () => {
     const tx = buildOpening(sponsorAccount(), user.publicKey(), planOpenedAt(100), policy);
@@ -165,6 +175,13 @@ describe("accountStatus", () => {
   it("sees that an immutable account can never be closed", () => {
     expect(accountStatus(view({ flags: { auth_immutable: true } }), rules, 9999)).toMatchObject({ state: "in-use", reason: expect.stringContaining("immutable") });
   });
+  it("leaves an account alone that its user's key can no longer close", () => {
+    const keys = (weight: number, high_threshold: number) => accountStatus(
+      view({ id: "G", signers: [{ key: "G", weight }], thresholds: { high_threshold } }), rules, 9999).state;
+    expect(keys(1, 0)).toBe("ready");
+    expect(keys(0, 0)).toBe("in-use");
+    expect(keys(1, 2)).toBe("in-use");
+  });
   it("looks at the app's own account before it spends a signature", () => {
     const line = { ...balance("USD", "1.0000000"), limit: "100.0000000" };
     const app = (xlm: string, ...lines: AccountView["balances"]) => view({ subentry_count: 1, num_sponsoring: 3, balances: [balance(undefined, xlm), ...lines] });
@@ -220,7 +237,7 @@ describe("explain", () => {
 describe("report", () => {
   const now = 1_000 * DAY;
   const payer = policy.sponsor;
-  const base = { id: "G", subentry_count: 0, signers: [{}], balances: [{ asset_type: "native", balance: "0.0000000" }] };
+  const base = { id: "G", subentry_count: 0, signers: [{ key: "G", weight: 1 }], thresholds: { high_threshold: 0 }, balances: [{ asset_type: "native", balance: "0.0000000" }] };
   it("uses the same limits as a closing", () => {
     const kind = (asset_type: string, balance: string) => classify({ ...base, balances: [{ asset_type, balance }] }, payer, now);
     expect(kind("native", "0.0000001")).toBe("empty and idle");
@@ -231,6 +248,14 @@ describe("report", () => {
     const changed = new Date((now - DAY) * 1000).toISOString();
     expect(classify({ ...base, sequence_time: String(now - 91 * DAY), last_modified_time: changed }, payer, now)).toBe("empty and idle");
     expect(classify({ ...base, last_modified_time: changed }, payer, now)).toBe("empty, recently active");
+  });
+  it("knows whether other keys are enough to close an account", () => {
+    const withOther = (own: number, other: number, high_threshold: number) =>
+      onlyUserCanClose({ ...base, signers: [{ key: "G", weight: own }, { key: "S", weight: other }], thresholds: { high_threshold } });
+    expect(onlyUserCanClose(base)).toBe(true);
+    expect(withOther(1, 1, 0)).toBe(false);
+    expect(withOther(0, 1, 1)).toBe(false);
+    expect(withOther(2, 1, 2)).toBe(true);
   });
   it("does not count accounts with entries the sponsor does not pay for", () => {
     const line = (sponsor?: string) => ({ asset_type: "credit_alphanum4", balance: "0.0000000", sponsor });
@@ -246,16 +271,22 @@ describe("report", () => {
 describe("opening between two parties", () => {
   const account = new Account(policy.sponsor, "7");
   const offer = { opening: buildOpening(account, user.publicKey(), openedAt, policy).toXDR(), openedAt: openedAt.toString() };
+  const another = { ...offer, opening: buildOpening(account, guardIssuer.publicKey(), openedAt, policy).toXDR() };
   const server = {
     sent: [] as Transaction[],
+    taken: false,
     async submitTransaction(tx: Transaction) { this.sent.push(tx); },
+    async loadAccount() { if (this.taken) return {}; throw new NotFoundError("no account", {} as never); },
   };
+  const saved: unknown[] = [];
   const open = (...[o, reply]: [OpeningOffer, OpeningReply]) => {
     server.sent = [];
-    return openAccount(server as unknown as Horizon.Server, o, reply, sponsor, policy);
+    saved.length = 0;
+    return openAccount(server as unknown as Horizon.Server, o, reply, policy, { sponsor, save: (record) => saved.push(record) });
   };
   it("ends with both signatures on the opening the app made", async () => {
     expect(await open(offer, JSON.parse(JSON.stringify(acceptOpening(offer, user, policy))))).toMatchObject({ accepted: true });
+    expect(saved).toHaveLength(1);
     const [sent] = server.sent;
     expect(sent!.signatures).toHaveLength(2);
     for (const key of [user, sponsor]) expect(sent!.signatures.some((s) => key.verify(sent!.hash(), s.signature))).toBe(true);
@@ -269,18 +300,26 @@ describe("opening between two parties", () => {
     ["closings are missing", (r) => ({ ...r, record: { ...r.record, closings: [], crumbClosings: [] } }), "missing"],
     ["the closings are for another opening", (r) => ({ ...r, record: { ...r.record, openedAt: "5" } }), "another opening"],
     ["the closings are for another account", (r) => ({ ...r, record: { ...r.record, account: sponsor.publicKey() } }), "another account"],
+    ["somebody else signed", (r) => ({ ...r, signature: acceptOpening(another, guardIssuer, policy).signature }), "nvalid signature"],
   ])("the app does not pay if %s", async (_, change, reason) => {
     await expect(open(offer, change(acceptOpening(offer, user, policy)))).rejects.toThrow(reason);
-    expect(server.sent).toHaveLength(0);
+    expect([...server.sent, ...saved]).toHaveLength(0);
+  });
+  it("keeps the first record when the address already has an account", async () => {
+    server.taken = true;
+    await expect(open(offer, acceptOpening(offer, user, policy))).rejects.toThrow("already has an account");
+    expect([...server.sent, ...saved]).toHaveLength(0);
+    server.taken = false;
   });
 });
 
-it("a sweep goes on after an account it could not read", async () => {
+it("a sweep goes on after an account it could not read, and waits for one that may still open", async () => {
   const server = {
+    ledgers: () => ({ order: () => ({ limit: () => ({ call: async () => ({ records: [{ sequence: 7 }] }) }) }) }),
     loadAccount: async (address: string) => { throw address === "a" ? new Error("outage") : new NotFoundError("gone", {} as never); },
   } as unknown as Horizon.Server;
-  const records = ["a", "b"].map((account) => ({ account, openedAt: "0", closings: [], crumbClosings: [] }));
+  const records = ["a", "b", "c"].map((account) => ({ account, openedAt: ((account === "c" ? 8n : 7n - 1n) << 32n).toString(), closings: [], crumbClosings: [] }));
   const actions = [];
   for await (const { account, action } of sweep(server, records, policy, { sponsor, guardIssuer })) actions.push([account, action]);
-  expect(actions).toEqual([["a", "failed"], ["b", "gone"]]);
+  expect(actions).toEqual([["a", "failed"], ["b", "gone"], ["c", "skipped"]]);
 });

@@ -1,5 +1,6 @@
-import { Horizon, Keypair } from "@stellar/stellar-sdk";
+import { Asset, type Horizon, Keypair } from "@stellar/stellar-sdk";
 import { amountToStroops } from "./guard.ts";
+import { canClose, type Signer } from "./status.ts";
 import { DEFAULT_DUST } from "./types.ts";
 
 export const MAINNET_HORIZON = "https://horizon.stellar.org";
@@ -10,9 +11,16 @@ export interface SponsoredAccount {
   sequence_time?: string;
   last_modified_time?: string | null;
   subentry_count: number;
-  signers: unknown[];
+  sponsor?: string;
+  num_sponsored?: number;
+  signers: Signer[];
+  thresholds: { high_threshold: number };
   balances: { asset_type: string; balance: string; sponsor?: string }[];
 }
+
+/** If other keys are enough to close the account, whoever holds them does not need Reserve Return. */
+export const onlyUserCanClose = ({ id, signers, thresholds }: SponsoredAccount): boolean =>
+  !canClose(signers.filter(({ key }) => key !== id), thresholds);
 
 export type Kind = "in use" | "empty, recently active" | "empty and idle" | "idle, token crumbs only";
 
@@ -34,7 +42,12 @@ export function classify(account: SponsoredAccount, sponsor: string, now: number
   return crumbs ? "idle, token crumbs only" : "empty and idle";
 }
 
-export interface Report { sponsor: string; reserves: number; lockedXlm: number; sampled: number; counts: Record<Kind, number> }
+export interface Report { sponsor: string; reserves: number; lockedXlm: number; sampled: number; counts: Record<Kind, number>; onlyUser: number }
+
+/** A few requests at a time: quick, and gentle with the public server. */
+async function inBatches(times: number, work: () => Promise<void>): Promise<void> {
+  for (let done = 0; done < times; done += 10) await Promise.all(Array.from({ length: Math.min(10, times - done) }, work));
+}
 
 /**
  * Read-only look at a real sponsor. Horizon cannot count its accounts, so we
@@ -43,12 +56,38 @@ export interface Report { sponsor: string; reserves: number; lockedXlm: number; 
 export async function sampleSponsor(server: Horizon.Server, sponsor: string, jumps = 40): Promise<Report> {
   const account = await server.loadAccount(sponsor);
   const seen = new Map<string, SponsoredAccount>();
-  for (let i = 0; i < jumps; i++) {
+  await inBatches(jumps, async () => {
     const page = await server.accounts().sponsor(sponsor).cursor(Keypair.random().publicKey()).limit(5).call();
     for (const record of page.records) if (record.id !== sponsor) seen.set(record.id, record as unknown as SponsoredAccount);
-  }
+  });
   const counts: Record<Kind, number> = { "in use": 0, "empty, recently active": 0, "empty and idle": 0, "idle, token crumbs only": 0 };
   const now = Date.now() / 1000;
   for (const record of seen.values()) counts[classify(record, sponsor, now)]++;
-  return { sponsor, reserves: account.num_sponsoring, lockedXlm: account.num_sponsoring * 0.5, sampled: seen.size, counts };
+  const onlyUser = [...seen.values()].filter(onlyUserCanClose).length;
+  return { sponsor, reserves: account.num_sponsoring, lockedXlm: account.num_sponsoring * 0.5, sampled: seen.size, counts, onlyUser };
+}
+
+const USDC_ISSUER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+export interface NetworkReport { holders: number; sampled: number; unused: number; unusedXlm: number; error: number }
+
+/**
+ * Read-only estimate for all of mainnet: random accounts that can hold USDC, and how many of them an app
+ * pays for, nobody has used for 90 days, hold at most crumbs, and only their user can close.
+ */
+export async function sampleNetwork(server: Horizon.Server, jumps = 200): Promise<NetworkReport> {
+  const [usdc] = (await server.assets().forCode("USDC").forIssuer(USDC_ISSUER).call()).records;
+  const holders = Object.values(usdc!.accounts).reduce((sum, count) => sum + count, 0);
+  const seen = new Map<string, SponsoredAccount>();
+  await inBatches(jumps, async () => {
+    const { records } = await server.accounts().forAsset(new Asset("USDC", USDC_ISSUER)).cursor(Keypair.random().publicKey()).limit(10).call();
+    for (const record of records) seen.set(record.id, record as unknown as SponsoredAccount);
+  });
+  const now = Date.now() / 1000;
+  const unused = [...seen.values()].filter((account) => account.sponsor && onlyUserCanClose(account)
+    && ["empty and idle", "idle, token crumbs only"].includes(classify(account, account.sponsor, now)));
+  const share = unused.length / seen.size, reserves = unused.reduce((sum, account) => sum + (account.num_sponsored ?? 0), 0);
+  return {
+    holders, sampled: seen.size, unused: share * holders, unusedXlm: (reserves * 0.5 * holders) / seen.size,
+    error: 1.96 * Math.sqrt((share * (1 - share)) / seen.size) * holders,
+  };
 }

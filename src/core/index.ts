@@ -8,6 +8,7 @@ export * from "./verify.ts";
 export * from "./status.ts";
 export * from "./explain.ts";
 export * from "./network.ts";
+export * from "./contracts.ts";
 export * from "./sweep.ts";
 export * from "./testnet.ts";
 export * from "./report.ts";

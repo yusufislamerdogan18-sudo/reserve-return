@@ -4,7 +4,7 @@
  */
 import { Asset, Horizon, Keypair, Networks, TransactionBuilder } from "@stellar/stellar-sdk";
 import {
-  acceptOpening, checkGuardIssuer, DEFAULT_DUST, guardIssuerOperations, offerOpening, openAccount, openingLanded,
+  acceptOpening, checkGuardIssuer, type ClosingRecord, DEFAULT_DUST, guardIssuerOperations, offerOpening, openAccount, openingLanded,
   type OpeningOffer, type OpeningReply, type Policy, sweep,
 } from "reserve-return";
 
@@ -49,12 +49,12 @@ const appServer = {
     const offer = this.offers.get(address);
     if (!offer) throw new Error("Sign up first");
     const reply = JSON.parse(message) as OpeningReply;
-    this.records.set(address, JSON.stringify(reply.record)); // store it before paying
+    let saved = false;
+    const save = (record: ClosingRecord) => { this.records.set(address, JSON.stringify(record)); saved = true; };
     try {
-      const answer = await openAccount(horizon, offer, reply, sponsor, policy);
-      if (!answer.accepted) this.records.delete(address); // nothing was opened: let the phone sign up again
-      return answer.accepted;
-    } catch {
+      return (await openAccount(horizon, offer, reply, policy, { sponsor, save })).accepted;
+    } catch (error) {
+      if (!saved) throw error; // the phone's answer was wrong, nothing was sent
       return openingLanded(horizon, reply.record); // the network's reply got lost
     }
   },
@@ -63,7 +63,7 @@ const appServer = {
   async closeUnused() {
     const records = [...this.records.values()].map((record) => JSON.parse(record));
     for await (const result of sweep(horizon, records, policy, { sponsor, guardIssuer })) {
-      if (result.action === "submitted" && result.result.accepted) this.records.delete(result.account);
+      if (result.action === "gone") this.records.delete(result.account); // closed last time, or never opened
       console.log("  ", result.account.slice(0, 6), JSON.stringify(result.action === "skipped" ? result.status : result));
     }
   },
@@ -86,6 +86,8 @@ console.log("Two accounts opened. The app looks at them right away:");
 await appServer.closeUnused();
 console.log("And again after the idle time:");
 await new Promise((done) => setTimeout(done, 25_000));
+await appServer.closeUnused();
+console.log("The next night both are gone:");
 await appServer.closeUnused();
 if (appServer.records.size) {
   console.log("UNEXPECTED: an unused account is still open.");

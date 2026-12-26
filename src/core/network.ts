@@ -1,8 +1,9 @@
-import { type FeeBumpTransaction, Horizon, Networks, type Transaction } from "@stellar/stellar-sdk";
+import { type FeeBumpTransaction, Horizon, Networks, NotFoundError, type Transaction } from "@stellar/stellar-sdk";
 import { explain, type ResultCodes } from "./explain.ts";
 
 export const TESTNET = {
   horizon: "https://horizon-testnet.stellar.org",
+  rpc: "https://soroban-testnet.stellar.org",
   friendbot: "https://friendbot.stellar.org",
   passphrase: Networks.TESTNET,
   explorer: "https://stellar.expert/explorer/testnet",
@@ -41,6 +42,15 @@ export async function submit(server: Horizon.Server, tx: Transaction | FeeBumpTr
 
 export const latestLedger = async (server: Horizon.Server): Promise<number> =>
   (await server.ledgers().order("desc").limit(1).call()).records[0]!.sequence;
+
+export async function findAccount(server: Horizon.Server, address: string): Promise<Horizon.AccountResponse | undefined> {
+  try {
+    return await server.loadAccount(address);
+  } catch (error) {
+    if (error instanceof NotFoundError) return undefined;
+    throw error;
+  }
+}
 
 export async function fund(address: string): Promise<void> {
   const response = await fetch(`${TESTNET.friendbot}?addr=${encodeURIComponent(address)}`);

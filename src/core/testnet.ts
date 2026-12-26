@@ -1,7 +1,9 @@
 import {
-  Account, Asset, Horizon, Keypair, Operation, type Transaction, TransactionBuilder, type xdr,
+  Account, Address, Asset, Contract, Horizon, Keypair, nativeToScVal, Operation, rpc, type Transaction, TransactionBuilder,
+  type xdr,
 } from "@stellar/stellar-sdk";
 import { acceptOpening, offerOpening, openAccount, openingLanded } from "./accounts.ts";
+import { guardAsset } from "./closing.ts";
 import { checkGuardIssuer, guardIssuerOperations } from "./guard-issuer.ts";
 import { fund, hashHex, submit, type Submission, TESTNET } from "./network.ts";
 import { sweepOne, type SweepResult } from "./sweep.ts";
@@ -44,20 +46,21 @@ export class DemoApp {
    * Plays both sides of an opening (see accounts.ts).
    * If the reply to the last opening got lost, its fate is settled first: never two openings at once.
    */
-  async openUser(): Promise<DemoUser> {
+  async openUser(keys = Keypair.random()): Promise<DemoUser> {
     if (this.unconfirmed) {
       const earlier = this.unconfirmed;
       const landed = await openingLanded(this.server, earlier.record);
       this.unconfirmed = undefined;
       if (landed) return earlier;
     }
-    const keys = Keypair.random();
     for (let attempt = 1; ; attempt++) {
       const offer = await offerOpening(this.server, keys.publicKey(), this.policy);
       const reply = acceptOpening(offer, keys, this.policy);
       const openedTx = hashHex(TransactionBuilder.fromXDR(offer.opening, this.policy.networkPassphrase));
-      const user = this.unconfirmed = { keys, record: reply.record, openedTx };
-      const answer = await openAccount(this.server, offer, reply, this.sponsor, this.policy);
+      const user = { keys, record: reply.record, openedTx };
+      const answer = await openAccount(this.server, offer, reply, this.policy, {
+        sponsor: this.sponsor, save: () => { this.unconfirmed = user; },
+      });
       this.unconfirmed = undefined; // an answer is final: opened, or nothing was opened and nothing was paid
       if (!answer.accepted && answer.codes.transaction === "tx_too_late" && attempt < 3) continue;
       this.accepted(answer);
@@ -78,6 +81,37 @@ export class DemoApp {
     const outer = TransactionBuilder.buildFeeBumpTransaction(this.sponsor, "1000", inner, this.policy.networkPassphrase);
     outer.sign(this.sponsor);
     return this.accepted(await submit(this.server, outer));
+  }
+
+  /**
+   * A contract pays XLM to an address without an account: the network opens the account by itself
+   * (Protocol 26, CAP-73). Nobody sponsors it this time, the first XLM is its reserve.
+   */
+  async contractPays(to: string, xlm: number): Promise<string> {
+    const server = new rpc.Server(TESTNET.rpc);
+    const from = this.dollarIssuer.publicKey();
+    const transfer = new Contract(Asset.native().contractId(this.policy.networkPassphrase)).call("transfer",
+      new Address(from).toScVal(), new Address(to).toScVal(), nativeToScVal(BigInt(xlm * 1e7), { type: "i128" }));
+    const tx = await server.prepareTransaction(this.transaction(await this.load(from), [transfer], "1000000"));
+    tx.sign(this.dollarIssuer);
+    const { hash } = await server.sendTransaction(tx);
+    const { status } = await server.pollTransaction(hash, { attempts: 30 });
+    if (status !== "SUCCESS") throw new Error(`The contract payment ended with ${status}`);
+    return hash;
+  }
+
+  /** Somebody else tries to stand in the way of every closing with an offer for the guard token. Returns the refusal. */
+  async strangerBlocks(): Promise<Extract<Submission, { accepted: false }>> {
+    const stranger = Keypair.random(), guard = guardAsset(this.policy);
+    await fund(stranger.publicKey());
+    const tx = this.transaction(await this.load(stranger.publicKey()), [
+      Operation.changeTrust({ asset: guard }),
+      Operation.manageSellOffer({ selling: Asset.native(), buying: guard, amount: "1", price: { n: 1, d: 1 } }),
+    ], "10000");
+    tx.sign(stranger);
+    const answer = await submit(this.server, tx);
+    if (answer.accepted) throw new Error("The network let a stranger trade the guard token");
+    return answer;
   }
 
   close(user: DemoUser, force = false): Promise<SweepResult> {

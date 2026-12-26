@@ -2,9 +2,10 @@
 export {
   acceptOpening, offerOpening, openAccount, openingLanded, type OpeningOffer, type OpeningReply,
 } from "./core/accounts.ts";
-export { buildOptOut } from "./core/closing.ts";
+export { buildOptOut, usedNow } from "./core/closing.ts";
+export { holdsContractToken } from "./core/contracts.ts";
 export { checkGuardIssuer, guardIssuerOperations } from "./core/guard-issuer.ts";
 export type { Submission } from "./core/network.ts";
 export { accountStatus, type AccountView, type Status } from "./core/status.ts";
-export { sweep, sweepOne, type SweepResult } from "./core/sweep.ts";
+export { sweep, type SweepFailure, sweepOne, type SweepOptions, type SweepResult } from "./core/sweep.ts";
 export { type AppToken, type ClosingRecord, DEFAULT_DUST, type Policy } from "./core/types.ts";

@@ -1,5 +1,6 @@
 import {
-  Account, Asset, type FeeBumpTransaction, type Keypair, Operation, type Transaction, TransactionBuilder,
+  Account, Asset, BASE_FEE, type FeeBumpTransaction, type Keypair, Operation, type Transaction, TransactionBuilder,
+  type TransactionSource, type xdr,
 } from "@stellar/stellar-sdk";
 import { guardAmount, stroopsToAmount } from "./guard.ts";
 import type { ClosingRecord, Policy } from "./types.ts";
@@ -92,10 +93,16 @@ export function prepareSubmission(
   return outer;
 }
 
-/** User side: one ordinary transaction that cancels every signed closing. */
-export function buildOptOut(userAccount: Account, record: ClosingRecord, policy: Policy): Transaction {
+/**
+ * The network counts a transaction as use only if its source is the user's account. If the app sends
+ * a payment for the user inside its own transaction, this extra operation restarts the idle time too.
+ */
+export const usedNow = (user: string): xdr.Operation => Operation.bumpSequence({ source: user, bumpTo: "0" });
+
+/** User side: one ordinary transaction that cancels every signed closing. An app can pay for it with a fee bump. */
+export function buildOptOut(userAccount: TransactionSource, record: ClosingRecord, policy: Policy): Transaction {
   const last = BigInt(record.openedAt) + SEQUENCE_GAP * BigInt(record.closings.length);
-  return new TransactionBuilder(userAccount, { fee: "0", networkPassphrase: policy.networkPassphrase })
+  return new TransactionBuilder(userAccount, { fee: BASE_FEE, networkPassphrase: policy.networkPassphrase })
     .addOperation(Operation.bumpSequence({ bumpTo: last.toString() }))
     .setTimeout(120)
     .build();

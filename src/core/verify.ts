@@ -6,19 +6,18 @@ import type { ClosingRecord, Policy } from "./types.ts";
 
 export type Verdict = { ok: true; closing: number; crumbs: boolean } | { ok: false; reason: string };
 
-const operationsOf = (tx: Transaction): string => {
-  const envelope = tx.toEnvelope();
-  return envelope.type === "envelopeTypeTx" ? envelope.v1.tx.operations.map((op) => op.toXDR("base64")).join() : "";
-};
-
 /**
- * User side, before signing: does the opening do only what was agreed?
- * An extra operation could, for example, add the app as a signer.
+ * Both sides, before signing: does the opening do only what was agreed?
+ *
+ * An extra operation could add the app as a signer, a missing ledger limit could leave an account
+ * whose closings do not fit, and a number near the maximum would leave the user no transactions.
+ * So we rebuild the opening and accept no difference but the sponsor's sequence number and the time limit.
  */
 export function verifyOpening(opening: Transaction, user: string, openedAt: bigint, policy: Policy): boolean {
-  if (opening.source !== policy.sponsor) return false;
-  const expected = buildOpening(new Account(policy.sponsor, "0"), user, openedAt, policy);
-  return operationsOf(opening) === operationsOf(expected);
+  const startOfLedger = openedAt > 0n && openedAt % (1n << 32n) === 0n;
+  if (!startOfLedger || opening.source !== policy.sponsor) return false;
+  const before = new Account(policy.sponsor, (BigInt(opening.sequence) - 1n).toString());
+  return hashHex(opening) === hashHex(buildOpening(before, user, openedAt, policy, opening.timeBounds));
 }
 
 /**
