@@ -8,6 +8,7 @@ export const DAY = 86_400;
 
 export interface SponsoredAccount {
   id: string;
+  sequence: string;
   sequence_time?: string;
   last_modified_time?: string | null;
   subentry_count: number;
@@ -72,6 +73,20 @@ export interface NetworkReport {
   holders: number; sampled: number; unused: number; unusedXlm: number; error: number;
   /** The app that pays for most of the unused accounts, and its share of them. */
   largest: { sponsor: string; share: number };
+  /** Those opened in the last 12 months, and how many apps opened the ones we saw. */
+  recent: { unused: number; apps: number };
+}
+
+/** The ledger an account was opened in: Stellar takes the first sequence number from it. */
+const openedIn = ({ sequence }: SponsoredAccount): number => Number(BigInt(sequence) >> 32n);
+
+/** The ledger that closed about a year ago, from the pace of the last million ledgers. */
+async function ledgerAYearAgo(server: Horizon.Server): Promise<number> {
+  const back = 1_000_000;
+  const [last] = (await server.ledgers().order("desc").limit(1).call()).records;
+  const earlier = (await server.ledgers().ledger(last!.sequence - back).call()) as unknown as { closed_at: string };
+  const pace = (Date.parse(last!.closed_at) - Date.parse(earlier.closed_at)) / 1000 / back;
+  return last!.sequence - Math.round((365 * DAY) / pace);
 }
 
 /**
@@ -81,6 +96,7 @@ export interface NetworkReport {
 export async function sampleNetwork(server: Horizon.Server, jumps = 200): Promise<NetworkReport> {
   const [usdc] = (await server.assets().forCode("USDC").forIssuer(USDC_ISSUER).call()).records;
   const holders = Object.values(usdc!.accounts).reduce((sum, count) => sum + count, 0);
+  const yearAgo = await ledgerAYearAgo(server);
   const seen = new Map<string, SponsoredAccount>();
   await inBatches(jumps, async () => {
     const { records } = await server.accounts().forAsset(new Asset("USDC", USDC_ISSUER)).cursor(Keypair.random().publicKey()).limit(10).call();
@@ -93,8 +109,10 @@ export async function sampleNetwork(server: Horizon.Server, jumps = 200): Promis
   const perSponsor = new Map<string, number>();
   for (const { sponsor } of unused) perSponsor.set(sponsor!, (perSponsor.get(sponsor!) ?? 0) + 1);
   const [sponsor, theirs] = [...perSponsor].sort(([, a], [, b]) => b - a)[0] ?? ["none", 0];
+  const recent = unused.filter((account) => openedIn(account) >= yearAgo);
   return {
     largest: { sponsor, share: theirs / Math.max(1, unused.length) },
+    recent: { unused: (recent.length * holders) / seen.size, apps: new Set(recent.map((account) => account.sponsor)).size },
     holders, sampled: seen.size, unused: share * holders, unusedXlm: (reserves * 0.5 * holders) / seen.size,
     error: 1.96 * Math.sqrt((share * (1 - share)) / seen.size) * holders,
   };

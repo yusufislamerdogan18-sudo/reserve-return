@@ -1,11 +1,14 @@
 import { Account, type Horizon, type Keypair, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
-import { signClosings } from "./closing.ts";
+import { MAX_FEE, signClosings } from "./closing.ts";
 import { findAccount, latestLedger, submit, type Submission } from "./network.ts";
-import { buildOpening, planOpenedAt } from "./opening.ts";
+import { buildJoin, buildOpening, planOpenedAt } from "./opening.ts";
 import type { ClosingRecord, Policy } from "./types.ts";
 import { problemWith, verifyOpening } from "./verify.ts";
 
-/** App to user: the account opening, not signed by anybody yet. Good for about 20 seconds. */
+/**
+ * App to user: the account opening, not signed by anybody yet. Good for about 20 seconds.
+ * If the app already pays for this address, `opening` is a transaction of the user that brings the account in.
+ */
 export interface OpeningOffer { opening: string; openedAt: string }
 
 /** User to app: the user's signature on that opening, and the signed closings. */
@@ -21,22 +24,29 @@ const read = (offer: OpeningOffer, policy: Policy): Transaction => {
  * App side, step 1: prepares the opening for a new address. Nothing is paid yet.
  * Keep the offer on the server for step 3. One at a time per sponsor, up to the end of step 3, and no
  * other transaction of the sponsor in between: every opening takes the sponsor's next sequence number.
+ * An account the app opened earlier can join the same way; that takes no sequence number of the sponsor.
  */
 export async function offerOpening(server: Horizon.Server, user: string, policy: Policy): Promise<OpeningOffer> {
   const [sponsor, ledger, taken] = await Promise.all([
     server.loadAccount(policy.sponsor), latestLedger(server), findAccount(server, user),
   ]);
-  if (taken) throw new Error("This address already has an account");
   const openedAt = planOpenedAt(ledger);
+  if (taken) {
+    if (taken.sponsor !== policy.sponsor) throw new Error("This address already has an account, and the app does not pay for it");
+    return { opening: buildJoin(new Account(user, taken.sequence), openedAt, policy).toXDR(), openedAt: openedAt.toString() };
+  }
   const source = new Account(policy.sponsor, sponsor.sequenceNumber());
   return { opening: buildOpening(source, user, openedAt, policy).toXDR(), openedAt: openedAt.toString() };
 }
 
-/** User side, step 2: checks the opening, then signs it together with the closings. The key stays on the device. */
-export function acceptOpening(offer: OpeningOffer, user: Keypair, policy: Policy): OpeningReply {
+/**
+ * User side, step 2: checks the opening, then signs it together with the closings. The key stays on the device.
+ * `sequence`: only if the user already has the account, its sequence number as the phone itself reads it from the network.
+ */
+export function acceptOpening(offer: OpeningOffer, user: Keypair, policy: Policy, sequence?: string): OpeningReply {
   const opening = read(offer, policy);
   const openedAt = BigInt(offer.openedAt);
-  if (!verifyOpening(opening, user.publicKey(), openedAt, policy)) throw new Error("The opening is not what was agreed");
+  if (!verifyOpening(opening, user.publicKey(), openedAt, policy, sequence)) throw new Error("The opening is not what was agreed");
   return { signature: opening.getKeypairSignature(user), record: signClosings(user, openedAt, policy) };
 }
 
@@ -44,7 +54,7 @@ export function acceptOpening(offer: OpeningOffer, user: Keypair, policy: Policy
  * App side, step 3: checks the closings, stores them, then pays for the account.
  *
  * `offer` is the copy the server kept, never one that came back from the user.
- * `save` runs only for closings the owner of a still unused address signed, so nobody can
+ * `save` runs only for closings the owner of the address signed, so nobody can
  * overwrite another user's record. If this throws after `save`, ask `openingLanded` what happened.
  */
 export async function openAccount(
@@ -52,13 +62,21 @@ export async function openAccount(
   { sponsor, save }: { sponsor: Keypair; save: (record: ClosingRecord) => unknown },
 ): Promise<Submission> {
   if (reply.record.openedAt !== offer.openedAt) throw new Error("The closings are for another opening");
-  const opening = read(offer, policy);
-  if (!verifyOpening(opening, reply.record.account, BigInt(offer.openedAt), policy)) throw new Error("The closings are for another account");
+  const opening = read(offer, policy), { account } = reply.record;
+  const joins = opening.source === account;
+  const before = joins ? (BigInt(opening.sequence) - 1n).toString() : undefined;
+  if (!verifyOpening(opening, account, BigInt(offer.openedAt), policy, before)) throw new Error("The closings are for another account");
   const problem = problemWith(reply.record, policy);
   if (problem) throw new Error(problem);
-  opening.addSignature(reply.record.account, reply.signature); // throws if it is not the user's
+  opening.addSignature(account, reply.signature); // throws if it is not the user's
+  if (joins) {
+    const paid = TransactionBuilder.buildFeeBumpTransaction(sponsor, MAX_FEE, opening, policy.networkPassphrase);
+    paid.sign(sponsor);
+    await save(reply.record);
+    return submit(server, paid);
+  }
   opening.sign(sponsor);
-  if (await findAccount(server, reply.record.account)) throw new Error("This address already has an account");
+  if (await findAccount(server, account)) throw new Error("This address already has an account");
   await save(reply.record);
   return submit(server, opening);
 }
@@ -66,7 +84,9 @@ export async function openAccount(
 /** The account this record can close. Undefined: not opened yet, closed, or the address was opened in some other way. */
 export async function openedAccount(server: Horizon.Server, record: ClosingRecord): Promise<Horizon.AccountResponse | undefined> {
   const account = await findAccount(server, record.account);
-  return account && BigInt(account.sequence) >= BigInt(record.openedAt) ? account : undefined;
+  if (!account) return undefined;
+  const used = BigInt(account.sequence) - BigInt(record.openedAt); // an account opened in a later ledger starts 2^32 higher
+  return used >= 0n && used < 1n << 32n ? account : undefined;
 }
 
 /** After a lost reply: waits until the opening shows up or can no longer land (its ledger limit). */

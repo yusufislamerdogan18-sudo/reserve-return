@@ -13,9 +13,10 @@ On 26 December 2026, 2,651,116 mainnet accounts could hold USDC. We looked at 2,
 
 From the sample we estimate about 1,120,000 such accounts, give or take 57,000 (95% range of the sample), with about 1,720,000 XLM locked. Accounts that cannot hold USDC are not counted.
 
-Two things to know about this number:
+Three things to know about this number:
 
 - **It is mostly one app.** About 9 in 10 of these accounts were opened by one address, GAUA...PNJU in the table below. We do not know whose it is; it has no entry in the Stellar Expert directory.
+- **It is still growing.** An account's sequence number tells in which ledger it was opened. In three runs of the report on 27 December 2026, 6,000 accounts together, 9% of the accounts were unused in the sense above and opened in the last 12 months. That makes about 250,000, give or take 20,000. One run alone saw 14 different apps among them.
 - **The ledger shows which keys can close an account, not who keeps them.** An app that holds its users' keys can close their accounts itself and does not need this. The directory lists GC3X...4HWR below as Decaf, with the tag "custodian".
 
 ## One sponsor
@@ -29,4 +30,4 @@ Two things to know about this number:
 
 Not every large sponsor needs this. [GCZG...44JV](https://stellar.expert/explorer/public/account/GCZGSFPITKVJPJERJIVLCQK5YIHYTDXCY45ZHU3IRCUC53SXSCAL44JV) has locked 1,096,427 XLM, but for 99% of the accounts we looked at, somebody other than the user already holds a key that can close them. Reserve Return is not for them.
 
-Reserve Return cannot free any of the XLM counted here. It keeps new accounts from adding to it.
+Reserve Return cannot free this XLM unless the user comes back and signs. It keeps new accounts from adding to it.

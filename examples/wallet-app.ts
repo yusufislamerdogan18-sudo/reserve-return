@@ -63,7 +63,8 @@ const appServer = {
   async closeUnused() {
     const records = [...this.records.values()].map((record) => JSON.parse(record));
     for await (const result of sweep(horizon, records, policy, { sponsor, guardIssuer })) {
-      if (result.action === "gone") this.records.delete(recordId(result)); // closed last time, or never opened
+      // closed last time, never opened, or cancelled by the user
+      if (result.action === "gone" || result.action === "out-of-closings") this.records.delete(recordId(result));
       console.log("  ", result.account.slice(0, 6), JSON.stringify(result.action === "skipped" ? result.status : result));
     }
   },

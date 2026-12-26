@@ -1,4 +1,4 @@
-import { Operation, type Transaction, TransactionBuilder, type Account } from "@stellar/stellar-sdk";
+import { Operation, type Transaction, TransactionBuilder, type TransactionSource, type Account } from "@stellar/stellar-sdk";
 import type { Policy } from "./types.ts";
 
 /** Ledgers (about 5 seconds each) the opening may take. Stellar cannot close the account before they pass. */
@@ -36,6 +36,20 @@ export function buildOpening(
   return builder
     .addOperation(Operation.endSponsoringFutureReserves({ source: user }))
     .addOperation(Operation.bumpSequence({ bumpTo: openedAt.toString(), source: user }))
+    .setLedgerbounds(0, Number(openedAt >> 32n))
+    .build();
+}
+
+/**
+ * For an account the app opened earlier, without closings. The user's own transaction moves the account
+ * to the planned sequence number. Only then are the closings valid, and the idle time starts at that moment.
+ */
+export function buildJoin(
+  userAccount: TransactionSource, openedAt: bigint, policy: Policy,
+  timebounds: { minTime: string | number; maxTime: string | number } = { minTime: 0, maxTime: Math.floor(Date.now() / 1000) + 30 },
+): Transaction {
+  return new TransactionBuilder(userAccount, { fee: "0", networkPassphrase: policy.networkPassphrase, timebounds })
+    .addOperation(Operation.bumpSequence({ bumpTo: openedAt.toString() }))
     .setLedgerbounds(0, Number(openedAt >> 32n))
     .build();
 }

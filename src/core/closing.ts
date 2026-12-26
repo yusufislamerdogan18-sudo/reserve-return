@@ -87,12 +87,15 @@ export function nextClosing(record: ClosingRecord, sequence: bigint, policy: Pol
     .find((tx) => BigInt(tx.sequence) > sequence);
 }
 
+/** The most the app pays per operation, in stroops: about 0.015 XLM for a closing. The network takes only what the ledger costs. */
+export const MAX_FEE = "10000";
+
 /** App side: add the sponsor and guard signatures and pay the fee. */
 export function prepareSubmission(
   closing: Transaction, sponsor: Keypair, guardIssuer: Keypair, networkPassphrase: string,
 ): FeeBumpTransaction {
   closing.sign(sponsor, guardIssuer);
-  const outer = TransactionBuilder.buildFeeBumpTransaction(sponsor, "1000", closing, networkPassphrase);
+  const outer = TransactionBuilder.buildFeeBumpTransaction(sponsor, MAX_FEE, closing, networkPassphrase);
   outer.sign(sponsor);
   return outer;
 }

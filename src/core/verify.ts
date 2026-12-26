@@ -1,7 +1,7 @@
 import { Account, Keypair, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { buildClosing, CLOSINGS, SEQUENCE_GAP } from "./closing.ts";
 import { hashHex } from "./network.ts";
-import { buildOpening } from "./opening.ts";
+import { buildJoin, buildOpening } from "./opening.ts";
 import type { ClosingRecord, Policy } from "./types.ts";
 
 export type Verdict = { ok: true; closing: number; crumbs: boolean } | { ok: false; reason: string };
@@ -12,12 +12,17 @@ export type Verdict = { ok: true; closing: number; crumbs: boolean } | { ok: fal
  * An extra operation could add the app as a signer, a missing ledger limit could leave an account
  * whose closings do not fit, and a number near the maximum would leave the user no transactions.
  * So we rebuild the opening and accept no difference but the sponsor's sequence number and the time limit.
+ *
+ * `sequence`: only if the user already has the account, its sequence number now. The closings must
+ * start above it; otherwise they would be valid before the user's transaction starts the idle time.
  */
-export function verifyOpening(opening: Transaction, user: string, openedAt: bigint, policy: Policy): boolean {
+export function verifyOpening(opening: Transaction, user: string, openedAt: bigint, policy: Policy, sequence?: string): boolean {
   const startOfLedger = openedAt > 0n && openedAt % (1n << 32n) === 0n;
-  if (!startOfLedger || opening.source !== policy.sponsor) return false;
-  const before = new Account(policy.sponsor, (BigInt(opening.sequence) - 1n).toString());
-  return hashHex(opening) === hashHex(buildOpening(before, user, openedAt, policy, opening.timeBounds));
+  if (!startOfLedger || opening.source !== (sequence === undefined ? policy.sponsor : user)) return false;
+  const before = new Account(opening.source, (BigInt(opening.sequence) - 1n).toString());
+  if (sequence === undefined) return hashHex(opening) === hashHex(buildOpening(before, user, openedAt, policy, opening.timeBounds));
+  return before.sequenceNumber() === sequence && openedAt > BigInt(opening.sequence)
+    && hashHex(opening) === hashHex(buildJoin(before, openedAt, policy, opening.timeBounds));
 }
 
 /**

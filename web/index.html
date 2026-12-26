@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Reserve Return, live on Stellar testnet</title>
-  <meta name="description" content="Wallet apps get back the XLM they lock for new users who never show up. The Stellar network refuses if the account holds more than 0.01 XLM or 0.01 of a dollar token, or was used recently.">
+  <meta name="description" content="Wallet apps get back the XLM they lock for new users who never show up. The Stellar network refuses if the account holds more than 0.01 XLM or 0.01 of a dollar token, or sent a transaction recently.">
   <meta name="theme-color" content="#12352c">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%2312352c' d='M0 0h32v32H0z'/%3E%3Cpath fill='%23a98cff' d='M5 10h6v12H5zm8 0h6v12h-6zm8 0h6v12h-6z'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./style.css">
@@ -18,7 +18,7 @@
       <section class="app" aria-label="The wallet app">
         <div id="intro">
           <h1>Get back the XLM you lock for users who never show up.</h1>
-          <p class="lead">Your wallet app locks about 1.5 XLM to open a Stellar account for each new user. If the account stays empty and idle, Reserve Return closes it and you can spend that XLM again. The Stellar network refuses if the account holds more than 0.01 XLM or 0.01 of a dollar token, or was used recently. <a href="#limits">What the network does not see</a></p>
+          <p class="lead">Your wallet app locks about 1.5 XLM to open a Stellar account for each new user. If the account stays empty and idle, Reserve Return closes it and you can spend that XLM again. The Stellar network refuses if the account holds more than 0.01 XLM or 0.01 of a dollar token, or sent a transaction recently. <a href="#limits">What the network does not see</a></p>
           <button id="open" class="primary" type="button">Open a test account</button>
           <p id="open-note" class="note"></p>
           <noscript><p class="note">This demo sends real testnet transactions from your browser, so it needs JavaScript.</p></noscript>
@@ -104,7 +104,7 @@
         <p><a href="https://github.com/yusufislamerdogan18-sudo/reserve-return" target="_blank" rel="noreferrer">Source code</a></p>
       </div>
       <ul>
-        <li>It does not free XLM that is already locked. It works for accounts opened with it.</li>
+        <li>It works for accounts whose user signed the closings, on day one or later. It cannot free the XLM of users who are already gone.</li>
         <li>Only transactions sent from the user's own account count as use. Receiving money does not restart the clock.</li>
         <li>The network does not look at Soroban tokens, contract positions or claimable balances in this transaction. An app that uses them must check them first. For contract tokens the library has a ready check, <code>holdsContractToken</code>.</li>
         <li>It does not return the last crumbs to the user. Up to 0.01 XLM and 0.01 of a dollar token left in the account go to the app.</li>

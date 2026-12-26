@@ -1,7 +1,7 @@
 /** Closing an account does not take the address, or what waits for it, away from its user. */
-import { Asset, Claimant, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Asset, Claimant, Operation, type Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { expect, it } from "vitest";
-import { DemoApp, submit } from "../../src/core/index.ts";
+import { DemoApp, prepareSubmission, submit } from "../../src/core/index.ts";
 import { closed, idle } from "./setup.ts";
 
 it("a contract payment opens the closed address again, for the same key", async () => {
@@ -27,7 +27,13 @@ it("a contract payment opens the closed address again, for the same key", async 
   await app.contractPays(address, 2);
   const again = await server.loadAccount(address);
   expect(again.balances).toMatchObject([{ asset_type: "native", balance: "2.0000000" }]);
-  expect(await app.close(user, true)).toMatchObject({ action: "out-of-closings" }); // the old signatures are dead
+  expect(await app.close(user, true)).toMatchObject({ action: "gone" }); // this record is not about the new account
+  // The signatures that were left over are dead: the new account starts at a higher sequence number.
+  for (const xdr of [...user.record.closings.slice(1), ...user.record.crumbClosings]) {
+    const old = TransactionBuilder.fromXDR(xdr, app.policy.networkPassphrase) as Transaction;
+    const answer = await submit(app.server, prepareSubmission(old, app.sponsor, app.guardIssuer, app.policy.networkPassphrase));
+    expect(answer).toMatchObject({ accepted: false, codes: { inner_transaction: "tx_bad_seq" } });
+  }
 
   const [balance] = (await server.claimableBalances().claimant(address).call()).records;
   await app.userSends(user.keys, [Operation.claimClaimableBalance({ balanceId: balance!.id })]);

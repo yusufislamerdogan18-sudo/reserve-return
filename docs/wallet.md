@@ -37,6 +37,16 @@ const answer = await openAccount(horizon, offer, reply, policy, {
 
 Finish one opening before you offer the next, and send nothing else from the sponsor in between, sweeps included: each transaction takes the sponsor's next sequence number. If one gets in the way, the opening fails, nobody pays, and the user tries again. If `openAccount` throws after `save`, `openingLanded` tells whether the account was opened.
 
+**Users you already have** can join the next time they open your app, if your sponsor pays for their account. The three steps stay the same, with one addition: the phone reads the account's sequence number from the network itself and passes it on. The closings then start to count only after the user's own transaction, so the 90 days start on that day.
+
+```ts
+// phone: the address already has an account
+const { sequence } = await horizon.loadAccount(address);
+const reply = acceptOpening(offer, userKeys, policy, sequence);
+```
+
+This takes no sequence number of the sponsor, so many users can join at the same time. It also gives a user new closings when the old ones are used up.
+
 **Once a day**, one job closes what nobody used:
 
 ```ts

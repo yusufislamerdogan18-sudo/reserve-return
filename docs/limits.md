@@ -1,6 +1,6 @@
 # Limits, in full
 
-- It works for accounts opened with it. It cannot free XLM that is already locked.
+- It works for accounts whose user signed the closings: on day one, or later when they open the app again. It cannot free the XLM of users who are already gone.
 - The network does not look at Soroban-only tokens, contract positions or claimable balances in this transaction. For contract tokens, give `sweep` the check `holdsContractToken` ([beyond.test.ts](../test/network/beyond.test.ts)). An app that uses contract positions must write its own `alsoCheck`.
 - Closing an account has to send its last XLM somewhere: up to 0.01 XLM goes to the sponsor. So do token crumbs, up to a limit the app sets per token (`dust`). The user agrees to both limits by signing.
 - A closing that fails on the ledger is used up, costs the app a fee and restarts the 90 days. The user signs three, and `sweep` looks at both the user's and the app's account first so that this stays rare. The app's account needs about 1 spare XLM while a closing runs, and a little of each token to close accounts with crumbs.
@@ -9,4 +9,7 @@
 - The network counts a transaction as use only if the user's account is its source. A fee bump paid by the app is fine. If the app puts a user's payment inside a transaction of its own, add `usedNow(user)` to it, or the 90 days do not restart ([beyond.test.ts](../test/network/beyond.test.ts)). If somebody sends the user money, the 90 days do not restart, but the account stays open as long as the money is in it.
 - If a token's issuer freezes the user's trustline while crumbs are in it, the crumbs cannot be sent back and the account stays open. `sweep` skips such accounts.
 - The network would also close an empty account to which the user added a second signer. `sweep` skips such accounts to be safe.
+- Every opening takes the sponsor's next sequence number, so sign-ups go one at a time, about 5 seconds each, and an offer is good for about 20 seconds. For more, use several sponsor accounts, each with its own policy, and spread the users over them.
+- The app picks the account's first sequence number. A dishonest app could pick one so high that nobody can close the account for centuries, not even the user. The app gains nothing, but the user could then never take out the last 1 XLM. A phone app that wants to rule this out can compare `openedAt` with the current ledger.
+- The closings name the tokens of the policy. If a trustline for another token is added later, by the user or by the app, the account stays open while that trustline is there.
 - Built and tested on testnet. Not audited, and not used by a wallet yet.

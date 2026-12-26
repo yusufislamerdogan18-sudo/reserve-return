@@ -3,7 +3,7 @@ import {
   type xdr,
 } from "@stellar/stellar-sdk";
 import { acceptOpening, offerOpening, openAccount, openingLanded } from "./accounts.ts";
-import { guardAsset } from "./closing.ts";
+import { guardAsset, MAX_FEE, SEQUENCE_GAP } from "./closing.ts";
 import { checkGuardIssuer, guardIssuerOperations } from "./guard-issuer.ts";
 import { fund, hashHex, submit, type Submission, TESTNET } from "./network.ts";
 import { sweepOne, type SweepResult } from "./sweep.ts";
@@ -116,6 +116,21 @@ export class DemoApp {
 
   close(user: DemoUser, force = false): Promise<SweepResult> {
     return sweepOne(this.server, user.record, this.policy, { sponsor: this.sponsor, guardIssuer: this.guardIssuer }, { force });
+  }
+
+  /** For comparison only: the same closing without our XLM check. Same idle rule, same clean-up. */
+  async closeUnchecked({ keys, record }: DemoUser): Promise<Submission> {
+    const first = BigInt(record.openedAt) + SEQUENCE_GAP;
+    const plain = new TransactionBuilder(new Account(record.account, (first - 1n).toString()), {
+      fee: "0", networkPassphrase: this.policy.networkPassphrase, timebounds: { minTime: 0, maxTime: 0 },
+    }).setMinAccountSequence(record.openedAt).setMinAccountSequenceAge(BigInt(this.policy.idleSeconds))
+      .addOperation(Operation.changeTrust({ asset: this.dollar, limit: "0" }))
+      .addOperation(Operation.accountMerge({ destination: this.sponsor.publicKey() }))
+      .build();
+    plain.sign(keys);
+    const outer = TransactionBuilder.buildFeeBumpTransaction(this.sponsor, MAX_FEE, plain, this.policy.networkPassphrase);
+    outer.sign(this.sponsor);
+    return submit(this.server, outer);
   }
 
   /** XLM the sponsor cannot spend because it backs other accounts' reserves. */

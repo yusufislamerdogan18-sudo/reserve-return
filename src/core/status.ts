@@ -82,7 +82,7 @@ export function accountStatus(account: AccountView, policy: Policy, nowSeconds =
 
 const RESERVE = 5_000_000n; // 0.5 XLM per entry
 /** While a closing runs, the sponsor pays the reserve of the guard trustline and its offer. */
-const SPARE_XLM = 2n * RESERVE + 100_000n; // and some fees
+const SPARE_XLM = 2n * RESERVE + 500_000n; // and some fees
 
 /**
  * Is the app's own account ready to close accounts? A closing that fails because the app is

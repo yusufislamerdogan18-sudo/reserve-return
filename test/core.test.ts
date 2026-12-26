@@ -1,8 +1,8 @@
-import { Account, Asset, type Horizon, Keypair, Networks, NotFoundError, Operation, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Account, Asset, type FeeBumpTransaction, type Horizon, Keypair, Networks, NotFoundError, Operation, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import {
   classify, DAY, accountStatus, type AccountView, buildClosing, type ClosingRecord, buildOptOut, explain, amountToStroops, DEFAULT_DUST, guardAmount, INT64_MAX,
-  nextClosing, planOpenedAt, buildOpening, type Policy, prepareSubmission, SEQUENCE_GAP, signClosings, stroopsToAmount, verifyClosing, verifyOpening, crumbTopUps, problemWith,
+  nextClosing, planOpenedAt, buildJoin, buildOpening, type Policy, prepareSubmission, SEQUENCE_GAP, signClosings, stroopsToAmount, verifyClosing, verifyOpening, crumbTopUps, problemWith,
   acceptOpening, GUARD_OFFER, openAccount, openingLanded, recordId, sponsorProblem, noOtherKeyCanClose, type OpeningOffer, type OpeningReply, sweep,
 } from "../src/core/index.ts";
 
@@ -64,6 +64,19 @@ describe("opening, as the user checks it", () => {
     for (const at of [0n, openedAt + 1n, INT64_MAX - 3_000_000n]) {
       expect(verifyOpening(buildOpening(sponsorAccount(), user.publicKey(), at, policy), user.publicKey(), at, policy)).toBe(false);
     }
+  });
+  it("accepts bringing in an existing account only from its real sequence number, and only upwards", () => {
+    const join = (sequence: string, at = openedAt, seen: string | undefined = sequence) =>
+      verifyOpening(buildJoin(new Account(user.publicKey(), sequence), at, policy), user.publicKey(), at, policy, seen);
+    expect(join("77")).toBe(true);
+    expect(join("77", openedAt, "78")).toBe(false); // the app lies about where the account stands
+    expect(join(openedAt.toString())).toBe(false); // the closings would be valid at once
+    const tx = buildJoin(new Account(user.publicKey(), "77"), openedAt, policy);
+    expect(verifyOpening(tx, user.publicKey(), openedAt, policy)).toBe(false); // the user thinks the address is new
+    expect(verifyOpening(tx, sponsor.publicKey(), openedAt, policy, "77")).toBe(false);
+    const extra = TransactionBuilder.cloneFrom(tx).addOperation(Operation.setOptions({ masterWeight: 0 })).build();
+    expect(verifyOpening(extra, user.publicKey(), openedAt, policy, "77")).toBe(false);
+    expect(verifyOpening(agreed(), user.publicKey(), openedAt, policy, "77")).toBe(false);
   });
   it("cannot land after the ledger its closings were planned for", () => {
     const tx = buildOpening(sponsorAccount(), user.publicKey(), planOpenedAt(100), policy);
@@ -199,9 +212,9 @@ describe("accountStatus", () => {
     const line = { ...balance("USD", "1.0000000"), limit: "100.0000000" };
     const app = (xlm: string, ...lines: AccountView["balances"]) => view({ subentry_count: 1, num_sponsoring: 3, balances: [balance(undefined, xlm), ...lines] });
     const crumbs = view({ balances: [balance("USD", "0.0000001")] }), full = view({ balances: [balance("USD", "0.0100000")] });
-    // 2 + 1 + 3 entries lock 3 XLM; a closing needs 1.01 more for a moment
-    expect(sponsorProblem(app("4.0100000"), policy)).toBeUndefined();
-    expect(sponsorProblem(app("4.0099999"), policy)).toContain("spare XLM");
+    // 2 + 1 + 3 entries lock 3 XLM; a closing needs 1.05 more for a moment
+    expect(sponsorProblem(app("4.0500000"), policy)).toBeUndefined();
+    expect(sponsorProblem(app("4.0499999"), policy)).toContain("spare XLM");
     expect(sponsorProblem(app("9.0000000"), policy, view())).toBeUndefined(); // no crumbs, no token needed
     expect(sponsorProblem(app("9.0000000", line), policy, crumbs)).toBeUndefined();
     expect(sponsorProblem(app("9.0000000"), policy, crumbs)).toContain("no USD trustline");
@@ -263,7 +276,7 @@ describe("explain", () => {
 describe("report", () => {
   const now = 1_000 * DAY;
   const payer = policy.sponsor;
-  const base = { id: "G", subentry_count: 0, signers: [{ key: "G", weight: 1 }], thresholds: { high_threshold: 0 }, balances: [{ asset_type: "native", balance: "0.0000000" }] };
+  const base = { sequence: "1", id: "G", subentry_count: 0, signers: [{ key: "G", weight: 1 }], thresholds: { high_threshold: 0 }, balances: [{ asset_type: "native", balance: "0.0000000" }] };
   it("uses the same limits as a closing", () => {
     const kind = (asset_type: string, balance: string) => classify({ ...base, balances: [{ asset_type, balance }] }, payer, now);
     expect(kind("native", "0.0000001")).toBe("empty and idle");
@@ -331,6 +344,16 @@ describe("opening between two parties", () => {
     await expect(open(offer, change(acceptOpening(offer, user, policy)))).rejects.toThrow(reason);
     expect([...server.sent, ...saved]).toHaveLength(0);
   });
+  it("brings in an existing account with the user's signature alone, and the app pays the fee", async () => {
+    const joining = { ...offer, opening: buildJoin(new Account(user.publicKey(), "77"), openedAt, policy).toXDR() };
+    server.taken = true;
+    expect(await open(joining, acceptOpening(joining, user, policy, "77"))).toMatchObject({ accepted: true });
+    server.taken = false;
+    const sent = server.sent[0] as unknown as FeeBumpTransaction;
+    expect(sent.feeSource).toBe(policy.sponsor);
+    expect(sent.innerTransaction.signatures).toHaveLength(1);
+    expect(saved).toHaveLength(1);
+  });
   it("keeps the first record when the address already has an account", async () => {
     server.taken = true;
     await expect(open(offer, acceptOpening(offer, user, policy))).rejects.toThrow("already has an account");
@@ -367,7 +390,7 @@ describe("sweep", () => {
     const db = new Map([before, now].map((r) => [recordId(r), r]));
     expect(db.size).toBe(2);
     const results = await run(network({ [address]: now.openedAt }), [...db.values()]);
-    expect(results.map(({ action }) => action)).toEqual(["out-of-closings", "skipped"]);
+    expect(results.map(({ action }) => action)).toEqual(["gone", "skipped"]);
     db.delete(recordId(results[0]!));
     expect([...db.values()]).toEqual([now]);
   });
