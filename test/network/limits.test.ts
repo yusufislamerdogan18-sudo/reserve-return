@@ -25,7 +25,7 @@ it("closes the untouched account and frees 1.5 XLM", async () => {
 }, 60_000);
 
 it("draws the dust line exactly: 0.01 XLM closes, one stroop more does not", async () => {
-  expect(await refusal(app, aboveLimit)).toContain("holds 0.0100001 XLM, more than the dust limit");
+  expect(await refusal(app, aboveLimit)).toContain("holds 0.0100001 XLM, more than the limit");
   expect(await app.close(atLimit, true)).toMatchObject(closed);
 }, 60_000);
 

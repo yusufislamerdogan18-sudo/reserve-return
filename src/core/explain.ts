@@ -25,7 +25,7 @@ export function explain(codes: ResultCodes, account?: AccountView): string {
   if (ops.indexOf("op_line_full") > GUARD_OFFER) return "The app's own trustline is full";
   if (ops.includes("op_line_full")) {
     const xlm = account?.balances.find((b) => b.asset_type === "native");
-    return `The account holds ${xlm ? `${trim(xlm.balance)} XLM, more than` : "XLM above"} the dust limit`;
+    return `The account holds ${xlm ? `${trim(xlm.balance)} XLM, more than` : "XLM above"} the limit`;
   }
   if (ops.includes("op_underfunded")) return "A token balance changed while the app was closing the account";
   if (ops.includes("op_invalid_limit")) {

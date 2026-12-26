@@ -262,8 +262,9 @@ h1 {
 .limits ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.1rem 2.5rem; max-width: 60rem; color: var(--on-dark-soft); }
 
 /* At a screen scale like 125%, a hairline of the dark page shows between the light boxes. */
+.network { box-shadow: 0 1px var(--c2); }
 @media (min-width: 861px) {
-  .notice, .network { box-shadow: 0 1px var(--c2); }
+  .notice { box-shadow: 0 1px var(--c2); }
 }
 
 /* ---- Phones and small tablets ---- */

@@ -164,6 +164,8 @@ async function openAccount(): Promise<void> {
   if (state.busy) return;
   archiveAnswer();
   const firstTime = !state.app;
+  // On a phone the button goes away while the next account opens.
+  if (document.activeElement === $("act")) $("title").focus({ preventScroll: true });
   state.account = undefined;
   state.asking = false;
   await run(setUpApp, openUser, readLocked("open"), async () => {
@@ -355,13 +357,13 @@ function refused(account: UserAccount, label: string, result: Extract<Submission
   return {
     label: tooEarly ? `${label}, tried too early` : label,
     verdict: "Refused",
-    reason: `${result.reason}.`,
+    reason: `${result.reason.replace(state.app!.dollar.code, "test dollars")}.`,
     codes: listCodes(result.codes),
     meaning: tooEarly ? "It was too soon. The signed closing is still good for later." : account.picked!.ifRefused,
     onceIdle: tooRecent ? "That was before the clock ran out. The app can ask again now." : undefined,
     proof: inLedger
       ? { text: "View refused closing", href: txUrl(result.hash) }
-      : { text: "View account, still open", href: accountUrl(account.user.keys.publicKey()) },
+      : { text: "View account", href: accountUrl(account.user.keys.publicKey()) },
   };
 }
 

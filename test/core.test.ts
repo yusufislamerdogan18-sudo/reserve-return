@@ -269,7 +269,7 @@ describe("explain", () => {
   });
   it("names the XLM amount", () => {
     expect(explain({ operations: ["op_line_full"] }, seen({ asset_type: "native", balance: "1.5000000" })))
-      .toBe("The account holds 1.5 XLM, more than the dust limit");
+      .toBe("The account holds 1.5 XLM, more than the limit");
   });
 });
 
