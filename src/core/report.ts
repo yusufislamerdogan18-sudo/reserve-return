@@ -45,9 +45,22 @@ export function classify(account: SponsoredAccount, sponsor: string, now: number
 
 export interface Report { sponsor: string; reserves: number; lockedXlm: number; sampled: number; counts: Record<Kind, number>; noOtherKey: number }
 
+/** The public server drops a request now and then. */
+async function patiently<T>(work: () => Promise<T>, retries = 2): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (!retries) throw error;
+    await new Promise((done) => setTimeout(done, 1000));
+    return patiently(work, retries - 1);
+  }
+}
+
 /** A few requests at a time: quick, and gentle with the public server. */
 async function inBatches(times: number, work: () => Promise<void>): Promise<void> {
-  for (let done = 0; done < times; done += 10) await Promise.all(Array.from({ length: Math.min(10, times - done) }, work));
+  for (let done = 0; done < times; done += 10) {
+    await Promise.all(Array.from({ length: Math.min(10, times - done) }, () => patiently(work)));
+  }
 }
 
 /**
@@ -73,20 +86,21 @@ export interface NetworkReport {
   holders: number; sampled: number; unused: number; unusedXlm: number; error: number;
   /** The app that pays for most of the unused accounts, and its share of them. */
   largest: { sponsor: string; share: number };
-  /** Those opened in the last 12 months, and how many apps opened the ones we saw. */
-  recent: { unused: number; apps: number };
+  /** Those opened in the last 12 months: how many, from how many sponsor accounts in the sample, and the part of the largest app. */
+  recent: { unused: number; sponsors: number; largestShare: number };
 }
 
 /** The ledger an account was opened in: Stellar takes the first sequence number from it. */
 const openedIn = ({ sequence }: SponsoredAccount): number => Number(BigInt(sequence) >> 32n);
 
-/** The ledger that closed about a year ago, from the pace of the last million ledgers. */
-async function ledgerAYearAgo(server: Horizon.Server): Promise<number> {
-  const back = 1_000_000;
-  const [last] = (await server.ledgers().order("desc").limit(1).call()).records;
-  const earlier = (await server.ledgers().ledger(last!.sequence - back).call()) as unknown as { closed_at: string };
-  const pace = (Date.parse(last!.closed_at) - Date.parse(earlier.closed_at)) / 1000 / back;
-  return last!.sequence - Math.round((365 * DAY) / pace);
+/** The ledger that closed a year ago. Ledgers do not take the same time all year, so we look at the clock and step closer. */
+export async function ledgerAYearAgo(server: Horizon.Server): Promise<number> {
+  const closedAt = async (ledger: number) => Date.parse((await patiently(() => server.ledgers().ledger(ledger).call()) as unknown as { closed_at: string }).closed_at) / 1000;
+  const [last] = (await patiently(() => server.ledgers().order("desc").limit(1).call())).records;
+  const goal = Date.parse(last!.closed_at) / 1000 - 365 * DAY;
+  let ledger = last!.sequence;
+  for (let off = 365 * DAY; Math.abs(off) > DAY / 24; off = await closedAt(ledger) - goal) ledger -= Math.round(off / 5.5);
+  return ledger;
 }
 
 /**
@@ -94,7 +108,7 @@ async function ledgerAYearAgo(server: Horizon.Server): Promise<number> {
  * pays for, nobody has used for 90 days, hold at most crumbs, and no other key can close.
  */
 export async function sampleNetwork(server: Horizon.Server, jumps = 200): Promise<NetworkReport> {
-  const [usdc] = (await server.assets().forCode("USDC").forIssuer(USDC_ISSUER).call()).records;
+  const [usdc] = (await patiently(() => server.assets().forCode("USDC").forIssuer(USDC_ISSUER).call())).records;
   const holders = Object.values(usdc!.accounts).reduce((sum, count) => sum + count, 0);
   const yearAgo = await ledgerAYearAgo(server);
   const seen = new Map<string, SponsoredAccount>();
@@ -112,7 +126,10 @@ export async function sampleNetwork(server: Horizon.Server, jumps = 200): Promis
   const recent = unused.filter((account) => openedIn(account) >= yearAgo);
   return {
     largest: { sponsor, share: theirs / Math.max(1, unused.length) },
-    recent: { unused: (recent.length * holders) / seen.size, apps: new Set(recent.map((account) => account.sponsor)).size },
+    recent: {
+      unused: (recent.length * holders) / seen.size, sponsors: new Set(recent.map((account) => account.sponsor)).size,
+      largestShare: recent.filter((account) => account.sponsor === sponsor).length / Math.max(1, recent.length),
+    },
     holders, sampled: seen.size, unused: share * holders, unusedXlm: (reserves * 0.5 * holders) / seen.size,
     error: 1.96 * Math.sqrt((share * (1 - share)) / seen.size) * holders,
   };

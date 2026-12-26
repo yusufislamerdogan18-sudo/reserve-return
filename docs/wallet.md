@@ -25,8 +25,9 @@ const policy: Policy = {
 // server: prepare the opening and keep the offer. Nothing is paid yet
 const offer = await offerOpening(horizon, address, policy);
 
-// phone: check it, then sign it together with the closings
-const reply = acceptOpening(offer, userKeys, policy);
+// phone: look the address up, check the offer, then sign it together with the closings
+const sequence = await currentSequence(horizon, address); // undefined for a new account
+const reply = acceptOpening(offer, userKeys, policy, sequence);
 
 // server, within 20 seconds, with the offer it kept: check the closings, save them, then pay
 const answer = await openAccount(horizon, offer, reply, policy, {
@@ -35,17 +36,15 @@ const answer = await openAccount(horizon, offer, reply, policy, {
 });
 ```
 
+**The phone must look the address up itself.** Do not take `sequence` from your server, and do not leave it out because the server says the account is new. The user would otherwise have to trust the server: for an account that already exists, a dishonest one could get closings that work at once, without the 90 days. The network would still refuse to close an account that holds more than the limits.
+
+Keep each offer by session, not by address. Otherwise a stranger who asks for the same address replaces the user's offer, and the user has to start again.
+
 Finish one opening before you offer the next, and send nothing else from the sponsor in between, sweeps included: each transaction takes the sponsor's next sequence number. If one gets in the way, the opening fails, nobody pays, and the user tries again. If `openAccount` throws after `save`, `openingLanded` tells whether the account was opened.
 
-**Users you already have** can join the next time they open your app, if your sponsor pays for their account. The three steps stay the same, with one addition: the phone reads the account's sequence number from the network itself and passes it on. The closings then start to count only after the user's own transaction, so the 90 days start on that day.
+**Users you already have** can join the next time they open your app. The steps are the same. Two things must be true, or `offerOpening` throws: your sponsor pays for the account, and the account has a trustline for each token of the policy and no other entries. Joining is a small transaction of the user's own, and the app pays its fee. The 90 days start on that day.
 
-```ts
-// phone: the address already has an account
-const { sequence } = await horizon.loadAccount(address);
-const reply = acceptOpening(offer, userKeys, policy, sequence);
-```
-
-This takes no sequence number of the sponsor, so many users can join at the same time. It also gives a user new closings when the old ones are used up.
+This takes no sequence number of the sponsor, so many users can join at the same time. It also gives a user new closings when the old ones are used up. Offer it only then: every time, you store another 11 KB and pay another fee.
 
 **Once a day**, one job closes what nobody used:
 
@@ -58,7 +57,7 @@ for await (const result of sweep(horizon, db.records(), policy, { sponsor: spons
 }
 ```
 
-`gone` means closed before, or never opened. `out-of-closings` means the app can no longer close it, for example because the user cancelled. Every other result means: keep the record, and the next sweep looks again. Store and delete records by `recordId`, not by address: a user who comes back gets a new record while the old one is still there. [examples/wallet-app.ts](../examples/wallet-app.ts) is the whole thing in one file.
+`gone` means that this record can do nothing any more: the account was closed before or never opened, or the user has newer closings. It does not say that the account is closed. `failed` can also be a timeout; if the next sweep shows it again, look into it. `out-of-closings` means the app can no longer close it, for example because the user cancelled. Every other result means: keep the record, and the next sweep looks again. Store and delete records by `recordId`, not by address: a user who comes back gets a new record while the old one is still there. [examples/wallet-app.ts](../examples/wallet-app.ts) is the whole thing in one file.
 
 **What to tell the user.** They sign this on day one, so say it on the sign-up screen:
 

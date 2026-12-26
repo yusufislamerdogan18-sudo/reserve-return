@@ -2,7 +2,7 @@ import {
   Account, Address, Asset, Contract, Horizon, Keypair, nativeToScVal, Operation, rpc, type Transaction, TransactionBuilder,
   type xdr,
 } from "@stellar/stellar-sdk";
-import { acceptOpening, offerOpening, openAccount, openingLanded } from "./accounts.ts";
+import { acceptOpening, currentSequence, offerOpening, openAccount, openingLanded } from "./accounts.ts";
 import { guardAsset, MAX_FEE, SEQUENCE_GAP } from "./closing.ts";
 import { checkGuardIssuer, guardIssuerOperations } from "./guard-issuer.ts";
 import { fund, hashHex, submit, type Submission, TESTNET } from "./network.ts";
@@ -55,7 +55,7 @@ export class DemoApp {
     }
     for (let attempt = 1; ; attempt++) {
       const offer = await offerOpening(this.server, keys.publicKey(), this.policy);
-      const reply = acceptOpening(offer, keys, this.policy);
+      const reply = acceptOpening(offer, keys, this.policy, await currentSequence(this.server, keys.publicKey()));
       const openedTx = hashHex(TransactionBuilder.fromXDR(offer.opening, this.policy.networkPassphrase));
       const user = { keys, record: reply.record, openedTx };
       const answer = await openAccount(this.server, offer, reply, this.policy, {
@@ -118,8 +118,8 @@ export class DemoApp {
     return sweepOne(this.server, user.record, this.policy, { sponsor: this.sponsor, guardIssuer: this.guardIssuer }, { force });
   }
 
-  /** For comparison only: the same closing without our XLM check. Same idle rule, same clean-up. */
-  async closeUnchecked({ keys, record }: DemoUser): Promise<Submission> {
+  /** For comparison only: the user signs a closing without our XLM check. Same idle rule, same clean-up. */
+  signUnchecked({ keys, record }: DemoUser): Transaction {
     const first = BigInt(record.openedAt) + SEQUENCE_GAP;
     const plain = new TransactionBuilder(new Account(record.account, (first - 1n).toString()), {
       fee: "0", networkPassphrase: this.policy.networkPassphrase, timebounds: { minTime: 0, maxTime: 0 },
@@ -128,6 +128,10 @@ export class DemoApp {
       .addOperation(Operation.accountMerge({ destination: this.sponsor.publicKey() }))
       .build();
     plain.sign(keys);
+    return plain;
+  }
+
+  async closeUnchecked(plain: Transaction): Promise<Submission> {
     const outer = TransactionBuilder.buildFeeBumpTransaction(this.sponsor, MAX_FEE, plain, this.policy.networkPassphrase);
     outer.sign(this.sponsor);
     return submit(this.server, outer);

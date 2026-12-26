@@ -16,7 +16,7 @@ From the sample we estimate about 1,120,000 such accounts, give or take 57,000 (
 Three things to know about this number:
 
 - **It is mostly one app.** About 9 in 10 of these accounts were opened by one address, GAUA...PNJU in the table below. We do not know whose it is; it has no entry in the Stellar Expert directory.
-- **It is still growing.** An account's sequence number tells in which ledger it was opened. In three runs of the report on 27 December 2026, 6,000 accounts together, 9% of the accounts were unused in the sense above and opened in the last 12 months. That makes about 250,000, give or take 20,000. One run alone saw 14 different apps among them.
+- **It is still growing.** An account's sequence number tells in which ledger it was opened. In seven runs of the report on 26 December 2026, 14,000 accounts together, 8.3% of the accounts were unused in the sense above and opened in the last 12 months. That makes about 220,000, give or take 12,000. About eight in ten of these are from GAUA...PNJU again. The others in one run were paid for by 7 to 11 more sponsor accounts; one app can have several.
 - **The ledger shows which keys can close an account, not who keeps them.** An app that holds its users' keys can close their accounts itself and does not need this. The directory lists GC3X...4HWR below as Decaf, with the tag "custodian".
 
 ## One sponsor

@@ -164,7 +164,7 @@ async function openAccount(): Promise<void> {
   if (state.busy) return;
   archiveAnswer();
   const firstTime = !state.app;
-  // On a phone the button goes away while the next account opens.
+  // For the keyboard: the next choice, what happens to the account, comes right after the title.
   if (document.activeElement === $("act")) $("title").focus({ preventScroll: true });
   state.account = undefined;
   state.asking = false;
@@ -430,6 +430,9 @@ function render(): void {
   renderAnswer(answer, account);
   link($("source"), state.app && accountUrl(state.app.sponsor.publicKey()));
   $("locked").classList.toggle("stale", state.stale);
+  // The button that was pressed may be gone now, on a phone even its whole step.
+  const focused = document.activeElement as HTMLElement | null;
+  if (started && focused && focused !== document.body && !focused.offsetParent) $("title").focus({ preventScroll: true });
   put($("locked-label"), !state.stale ? "XLM the app has locked" : problem ? "XLM the app had locked before" : "XLM the app has locked, updating");
 }
 

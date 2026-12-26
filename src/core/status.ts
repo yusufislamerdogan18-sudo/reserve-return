@@ -37,6 +37,10 @@ const lineOf = (account: AccountView, { asset }: AppToken) =>
   account.balances.find((b) => b.asset_code === asset.getCode() && b.asset_issuer === asset.getIssuer());
 const balanceOf = (account: AccountView, token: AppToken): bigint => amountToStroops(lineOf(account, token)?.balance ?? "0");
 
+/** True if the account's entries are the trustlines of the policy, all of them and nothing else. Only then a closing can work. */
+export const hasOnlyAppLines = (account: AccountView, policy: Policy): boolean =>
+  account.subentry_count === policy.tokens.length && policy.tokens.every((token) => lineOf(account, token));
+
 /** True if some app token is left, and no more of any than its dust limit. */
 export function hasCrumbs(account: AccountView, policy: Policy): boolean {
   return policy.tokens.some((token) => balanceOf(account, token) > 0n)
@@ -65,7 +69,7 @@ export function accountStatus(account: AccountView, policy: Policy, nowSeconds =
   if (held) {
     return { state: "in-use", reason: `holds ${held.balance} ${held.asset_type === "native" ? "XLM" : held.asset_code ?? "pool shares"}` };
   }
-  if (account.subentry_count !== policy.tokens.length) {
+  if (!hasOnlyAppLines(account, policy)) {
     return { state: "in-use", reason: "has entries the app did not open, or closed one it did" };
   }
   if (account.signers && account.thresholds && !canClose(account.signers.filter(({ key }) => key === account.id), account.thresholds)) {

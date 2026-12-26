@@ -4,7 +4,7 @@
  */
 import { Asset, Horizon, Keypair, Networks, TransactionBuilder } from "@stellar/stellar-sdk";
 import {
-  acceptOpening, checkGuardIssuer, type ClosingRecord, DEFAULT_DUST, guardIssuerOperations, offerOpening, openAccount, openingLanded,
+  acceptOpening, checkGuardIssuer, type ClosingRecord, currentSequence, DEFAULT_DUST, guardIssuerOperations, offerOpening, openAccount, openingLanded,
   type OpeningOffer, type OpeningReply, type Policy, recordId, sweep,
 } from "reserve-return";
 
@@ -24,7 +24,7 @@ const policy: Policy = {
 
 /** The server. It holds the sponsor's key and one record per user, never a user's key. */
 const appServer = {
-  offers: new Map<string, OpeningOffer>(),
+  offers: new Map<string, OpeningOffer>(), // by session, so that nobody can replace another user's offer
   records: new Map<string, string>(), // your database
 
   /** Once, before the first user. */
@@ -39,14 +39,14 @@ const appServer = {
     await checkGuardIssuer(horizon, policy);
   },
 
-  async signUp(address: string): Promise<string> {
+  async signUp(session: string, address: string): Promise<string> {
     const offer = await offerOpening(horizon, address, policy);
-    this.offers.set(address, offer);
+    this.offers.set(session, offer);
     return JSON.stringify(offer);
   },
 
-  async finish(address: string, message: string): Promise<boolean> {
-    const offer = this.offers.get(address);
+  async finish(session: string, message: string): Promise<boolean> {
+    const offer = this.offers.get(session);
     if (!offer) throw new Error("Sign up first");
     const reply = JSON.parse(message) as OpeningReply;
     let saved = false;
@@ -72,10 +72,11 @@ const appServer = {
 
 /** The phone. The user's key never leaves it. */
 async function phoneSignsUp(): Promise<Keypair> {
-  const user = Keypair.random();
-  const offer = JSON.parse(await appServer.signUp(user.publicKey())) as OpeningOffer;
-  const reply = acceptOpening(offer, user, policy); // throws if the server asks for anything else
-  if (!await appServer.finish(user.publicKey(), JSON.stringify(reply))) throw new Error("The account was not opened");
+  const user = Keypair.random(), session = crypto.randomUUID();
+  const offer = JSON.parse(await appServer.signUp(session, user.publicKey())) as OpeningOffer;
+  const sequence = await currentSequence(horizon, user.publicKey()); // the phone looks for itself
+  const reply = acceptOpening(offer, user, policy, sequence); // throws if the server asks for anything else
+  if (!await appServer.finish(session, JSON.stringify(reply))) throw new Error("The account was not opened");
   return user;
 }
 

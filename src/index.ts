@@ -1,6 +1,6 @@
 /** What a wallet app needs. The rest of src/core is internal or belongs to the demo. */
 export {
-  acceptOpening, offerOpening, openAccount, openingLanded, type OpeningOffer, type OpeningReply,
+  acceptOpening, currentSequence, offerOpening, openAccount, openingLanded, type OpeningOffer, type OpeningReply,
 } from "./core/accounts.ts";
 export { buildOptOut, recordId, usedNow } from "./core/closing.ts";
 export { holdsContractToken } from "./core/contracts.ts";

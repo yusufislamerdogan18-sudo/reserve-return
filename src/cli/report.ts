@@ -30,7 +30,8 @@ if (sponsor) {
   console.log("Accounts an app pays for, unused for 90 days, at most crumbs left, and no other key can close them:");
   console.log(`  about ${number(report.unused)} (give or take ${number(report.error)}), with about ${number(report.unusedXlm)} XLM locked`);
   console.log(`  ${Math.round(100 * report.largest.share)}% of them were opened by one app: ${report.largest.sponsor}`);
-  console.log(`  about ${number(report.recent.unused)} were opened in the last 12 months; the ones in this sample come from ${report.recent.apps} apps`);
+  console.log(`  about ${number(report.recent.unused)} were opened in the last 12 months, ${Math.round(100 * report.recent.largestShare)}% of these by that same app;`);
+  console.log(`  the ones in this sample were paid for by ${report.recent.sponsors} different accounts`);
 }
 console.log("Empty: at most 0.01 XLM, no tokens, no other entries. Crumbs: at most 0.01 of a token as well.");
 console.log("An estimate from a sample. Reserve Return cannot free these unless their users come back and sign.");

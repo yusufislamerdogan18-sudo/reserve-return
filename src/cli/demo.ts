@@ -26,6 +26,7 @@ for (const name of names) {
   line(`  opened: ${name}`);
 }
 const [, spammed, dollars, xlm, active, unchecked] = users;
+const plainClosing = app.signUnchecked(unchecked!.user); // before any XLM arrives, like the others
 await app.sendDollars(dollars!.user.keys.publicKey(), "5");
 await app.sendXlm(xlm!.user.keys.publicKey(), "1");
 await app.sendXlm(unchecked!.user.keys.publicKey(), "1");
@@ -50,7 +51,7 @@ for (const [i, { name, user }] of users.slice(0, 5).entries()) {
   if (outcome.hash && outcome.closed) line(`  ${"".padEnd(26)} ${link(outcome.hash)}`);
 }
 line("\nFor comparison, a closing signed in advance without our check, for the sixth account:");
-const plain = await app.closeUnchecked(unchecked!.user);
+const plain = await app.closeUnchecked(plainClosing);
 if (!plain.accepted) failed = true;
 evidence.push({
   account: unchecked!.user.keys.publicKey(), case: unchecked!.name, opened: unchecked!.user.openedTx,
@@ -60,7 +61,7 @@ line(`  ${unchecked!.name.padEnd(26)} ${evidence.at(-1)!.text}`);
 if (plain.accepted) line(`  ${"".padEnd(26)} ${link(plain.hash)}`);
 
 const after = await app.lockedXlm();
-line(`\nLocked before: ${before} XLM. Locked now: ${after} XLM. The three accounts the network refused to close are untouched.`);
+line(`\nLocked before: ${before} XLM. Locked now: ${after} XLM. The three accounts the network refused to close keep everything they had.`);
 
 await mkdir("evidence", { recursive: true });
 await writeFile("evidence/latest-demo.local.json", JSON.stringify(

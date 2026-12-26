@@ -1,7 +1,9 @@
 import { Account, type Horizon, type Keypair, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { MAX_FEE, signClosings } from "./closing.ts";
+import { explain } from "./explain.ts";
 import { findAccount, latestLedger, submit, type Submission } from "./network.ts";
 import { buildJoin, buildOpening, planOpenedAt } from "./opening.ts";
+import { hasOnlyAppLines } from "./status.ts";
 import type { ClosingRecord, Policy } from "./types.ts";
 import { problemWith, verifyOpening } from "./verify.ts";
 
@@ -33,17 +35,24 @@ export async function offerOpening(server: Horizon.Server, user: string, policy:
   const openedAt = planOpenedAt(ledger);
   if (taken) {
     if (taken.sponsor !== policy.sponsor) throw new Error("This address already has an account, and the app does not pay for it");
+    if (!hasOnlyAppLines(taken, policy)) throw new Error("This account cannot join: its entries are not exactly the trustlines of the policy");
     return { opening: buildJoin(new Account(user, taken.sequence), openedAt, policy).toXDR(), openedAt: openedAt.toString() };
   }
   const source = new Account(policy.sponsor, sponsor.sequenceNumber());
   return { opening: buildOpening(source, user, openedAt, policy).toXDR(), openedAt: openedAt.toString() };
 }
 
+/** User side: where the account stands, read by the phone itself. Undefined if the address has no account yet. */
+export const currentSequence = async (server: Horizon.Server, user: string): Promise<string | undefined> =>
+  (await findAccount(server, user))?.sequence;
+
 /**
  * User side, step 2: checks the opening, then signs it together with the closings. The key stays on the device.
- * `sequence`: only if the user already has the account, its sequence number as the phone itself reads it from the network.
+ *
+ * `sequence` is what `currentSequence` returned on the phone. Never take it from the app's server: a dishonest one could
+ * call an existing account new, and get closings that are valid before the idle time starts.
  */
-export function acceptOpening(offer: OpeningOffer, user: Keypair, policy: Policy, sequence?: string): OpeningReply {
+export function acceptOpening(offer: OpeningOffer, user: Keypair, policy: Policy, sequence: string | undefined): OpeningReply {
   const opening = read(offer, policy);
   const openedAt = BigInt(offer.openedAt);
   if (!verifyOpening(opening, user.publicKey(), openedAt, policy, sequence)) throw new Error("The opening is not what was agreed");
@@ -73,7 +82,10 @@ export async function openAccount(
     const paid = TransactionBuilder.buildFeeBumpTransaction(sponsor, MAX_FEE, opening, policy.networkPassphrase);
     paid.sign(sponsor);
     await save(reply.record);
-    return submit(server, paid);
+    const answer = await submit(server, paid);
+    if (answer.accepted || !answer.codes.inner_transaction) return answer;
+    const codes = { transaction: answer.codes.inner_transaction, operations: answer.codes.operations }; // as for a plain opening
+    return { ...answer, codes, reason: explain(codes) };
   }
   opening.sign(sponsor);
   if (await findAccount(server, account)) throw new Error("This address already has an account");

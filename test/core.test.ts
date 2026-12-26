@@ -1,7 +1,7 @@
 import { Account, Asset, type FeeBumpTransaction, type Horizon, Keypair, Networks, NotFoundError, Operation, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import {
-  classify, DAY, accountStatus, type AccountView, buildClosing, type ClosingRecord, buildOptOut, explain, amountToStroops, DEFAULT_DUST, guardAmount, INT64_MAX,
+  classify, ledgerAYearAgo, DAY, accountStatus, type AccountView, buildClosing, type ClosingRecord, buildOptOut, explain, amountToStroops, DEFAULT_DUST, guardAmount, INT64_MAX,
   nextClosing, planOpenedAt, buildJoin, buildOpening, type Policy, prepareSubmission, SEQUENCE_GAP, signClosings, stroopsToAmount, verifyClosing, verifyOpening, crumbTopUps, problemWith,
   acceptOpening, GUARD_OFFER, openAccount, openingLanded, recordId, sponsorProblem, noOtherKeyCanClose, type OpeningOffer, type OpeningReply, sweep,
 } from "../src/core/index.ts";
@@ -192,8 +192,8 @@ describe("accountStatus", () => {
   });
   it("allows XLM and the app's own tokens up to their dust limits", () => {
     const holding = (...held: ReturnType<typeof balance>[]) => accountStatus(view({ balances: held }), rules, 9999);
-    expect(holding(balance(undefined, "0.0100000"))).toEqual({ state: "ready", crumbs: false });
-    expect(holding(balance(undefined, "0.0100001")).state).toBe("in-use");
+    expect(holding(balance("USD", "0.0000000"), balance(undefined, "0.0100000"))).toEqual({ state: "ready", crumbs: false });
+    expect(holding(balance("USD", "0.0000000"), balance(undefined, "0.0100001")).state).toBe("in-use");
     expect(holding(balance("USD", "0.0100000"))).toEqual({ state: "ready", crumbs: true });
     expect(holding(balance("USD", "0.0100001")).state).toBe("in-use");
     expect(holding(balance("USD", "0.0000001", policy.sponsor)).state).toBe("in-use"); // same code, another issuer
@@ -238,6 +238,8 @@ describe("accountStatus", () => {
   it("counts an unexpected or missing entry as in use", () => {
     expect(accountStatus(view({ subentry_count: 2 }), rules, 9999).state).toBe("in-use");
     expect(accountStatus(view({ subentry_count: 0 }), rules, 9999).state).toBe("in-use");
+    const other = view({ balances: [balance("EUR", "0.0000000"), balance(undefined, "0.0000000")] }); // one trustline, not ours
+    expect(accountStatus(other, rules, 9999).state).toBe("in-use");
   });
 });
 
@@ -324,7 +326,7 @@ describe("opening between two parties", () => {
     return openAccount(server as unknown as Horizon.Server, o, reply, policy, { sponsor, save: (record) => saved.push(record) });
   };
   it("ends with both signatures on the opening the app made", async () => {
-    expect(await open(offer, JSON.parse(JSON.stringify(acceptOpening(offer, user, policy))))).toMatchObject({ accepted: true });
+    expect(await open(offer, JSON.parse(JSON.stringify(acceptOpening(offer, user, policy, undefined))))).toMatchObject({ accepted: true });
     expect(saved).toHaveLength(1);
     const [sent] = server.sent;
     expect(sent!.signatures).toHaveLength(2);
@@ -333,15 +335,18 @@ describe("opening between two parties", () => {
   it("the user does not sign an opening that does more than agreed", () => {
     const builder = TransactionBuilder.cloneFrom(buildOpening(account, user.publicKey(), openedAt, policy));
     const extra = builder.addOperation(Operation.setOptions({ source: user.publicKey(), masterWeight: 0 })).build();
-    expect(() => acceptOpening({ ...offer, opening: extra.toXDR() }, user, policy)).toThrow("not what was agreed");
+    expect(() => acceptOpening({ ...offer, opening: extra.toXDR() }, user, policy, undefined)).toThrow("not what was agreed");
+  });
+  it("the user does not sign an opening for a new account when the account exists", () => {
+    expect(() => acceptOpening(offer, user, policy, "77")).toThrow("not what was agreed");
   });
   it.each<[string, (reply: OpeningReply) => OpeningReply, string]>([
     ["closings are missing", (r) => ({ ...r, record: { ...r.record, closings: [], crumbClosings: [] } }), "missing"],
     ["the closings are for another opening", (r) => ({ ...r, record: { ...r.record, openedAt: "5" } }), "another opening"],
     ["the closings are for another account", (r) => ({ ...r, record: { ...r.record, account: sponsor.publicKey() } }), "another account"],
-    ["somebody else signed", (r) => ({ ...r, signature: acceptOpening(another, guardIssuer, policy).signature }), "nvalid signature"],
+    ["somebody else signed", (r) => ({ ...r, signature: acceptOpening(another, guardIssuer, policy, undefined).signature }), "nvalid signature"],
   ])("the app does not pay if %s", async (_, change, reason) => {
-    await expect(open(offer, change(acceptOpening(offer, user, policy)))).rejects.toThrow(reason);
+    await expect(open(offer, change(acceptOpening(offer, user, policy, undefined)))).rejects.toThrow(reason);
     expect([...server.sent, ...saved]).toHaveLength(0);
   });
   it("brings in an existing account with the user's signature alone, and the app pays the fee", async () => {
@@ -356,10 +361,23 @@ describe("opening between two parties", () => {
   });
   it("keeps the first record when the address already has an account", async () => {
     server.taken = true;
-    await expect(open(offer, acceptOpening(offer, user, policy))).rejects.toThrow("already has an account");
+    await expect(open(offer, acceptOpening(offer, user, policy, undefined))).rejects.toThrow("already has an account");
     expect([...server.sent, ...saved]).toHaveLength(0);
     server.taken = false;
   });
+});
+
+it("finds the ledger that closed a year ago, although ledgers got faster", async () => {
+  // 6 seconds per ledger until ledger 60 million, 5 seconds after it
+  const closedAt = (ledger: number) => new Date(1000 * (ledger < 6e7 ? ledger * 6 : 6e7 * 6 + (ledger - 6e7) * 5)).toISOString();
+  const answer = (sequence: number) => ({ sequence, closed_at: closedAt(sequence) });
+  const ledgers = () => ({
+    order: () => ({ limit: () => ({ call: async () => ({ records: [answer(64_000_000)] }) }) }),
+    ledger: (sequence: number) => ({ call: async () => answer(sequence) }),
+  });
+  const ledger = await ledgerAYearAgo({ ledgers } as unknown as Horizon.Server);
+  const days = (Date.parse(closedAt(64_000_000)) - Date.parse(closedAt(ledger))) / 86_400_000;
+  expect(Math.abs(days - 365)).toBeLessThan(0.05);
 });
 
 describe("sweep", () => {

@@ -13,7 +13,7 @@ type AboutRecord = Pick<ClosingRecord, "account" | "openedAt">;
 export type SweepResult = AboutRecord & (
   /** In use, or too early: `status` tells how many seconds are left. */
   | { action: "skipped"; status: Status }
-  /** Closed before, or never opened. It cannot come back with this record, so the record can be deleted. */
+  /** Closed before, never opened, or replaced by newer closings. This record can do nothing any more, so it can be deleted. */
   | { action: "gone" }
   /** Every signature is used up or cancelled. The app cannot close this account any more, so the record can be deleted. */
   | { action: "out-of-closings" }

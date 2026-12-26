@@ -1,21 +1,22 @@
 /** Users the app already has: their accounts were opened without closings and join the next time they open the app. */
-import { Keypair, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Asset, Keypair, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import { expect, it } from "vitest";
 import {
-  acceptOpening, accountStatus, type ClosingRecord, DemoApp, offerOpening, openAccount, openingLanded, submit, sweepOne,
+  acceptOpening, accountStatus, type ClosingRecord, currentSequence, DemoApp, offerOpening, openAccount, openingLanded, submit, sweepOne,
 } from "../../src/core/index.ts";
 import { closed, idle } from "./setup.ts";
 
 /** What a wallet app does today: it pays for the account, and nobody signs a closing. */
-async function openedLongAgo(app: DemoApp, count: number): Promise<Keypair[]> {
+async function openedLongAgo(app: DemoApp, count: number, tokens = [app.dollar]): Promise<Keypair[]> {
   const users = Array.from({ length: count }, () => Keypair.random());
   const builder = new TransactionBuilder(await app.server.loadAccount(app.policy.sponsor), {
     fee: "10000", networkPassphrase: app.policy.networkPassphrase,
   }).setTimeout(60);
   for (const source of users.map((user) => user.publicKey())) {
     builder.addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: source }))
-      .addOperation(Operation.createAccount({ destination: source, startingBalance: "0" }))
-      .addOperation(Operation.changeTrust({ asset: app.dollar, source }))
+      .addOperation(Operation.createAccount({ destination: source, startingBalance: "0" }));
+    for (const asset of tokens) builder.addOperation(Operation.changeTrust({ asset, source }));
+    builder
       .addOperation(Operation.endSponsoringFutureReserves({ source }));
   }
   const tx = builder.build();
@@ -23,6 +24,16 @@ async function openedLongAgo(app: DemoApp, count: number): Promise<Keypair[]> {
   expect(await submit(app.server, tx)).toMatchObject({ accepted: true });
   return users;
 }
+
+it("an account whose trustlines are not those of the policy cannot join, because no closing would fit it", async () => {
+  const app = new DemoApp();
+  await app.start();
+  const other = new Asset("EUR", app.dollar.getIssuer());
+  for (const tokens of [[], [other], [app.dollar, other]]) {
+    const [user] = await openedLongAgo(app, 1, tokens);
+    await expect(offerOpening(app.server, user!.publicKey(), app.policy)).rejects.toThrow("cannot join");
+  }
+}, 120_000);
 
 it("accounts that were opened without closings can join, several at a time", async () => {
   const app = new DemoApp(), { server, policy } = app;
@@ -32,9 +43,7 @@ it("accounts that were opened without closings can join, several at a time", asy
 
   const records = await Promise.all(users.map(async (user): Promise<ClosingRecord> => {
     const offer = await offerOpening(server, user.publicKey(), policy);
-    const { sequence } = await server.loadAccount(user.publicKey()); // the phone looks for itself
-    expect(() => acceptOpening(offer, user, policy)).toThrow("not what was agreed");
-    const reply = acceptOpening(offer, user, policy, sequence);
+    const reply = acceptOpening(offer, user, policy, await currentSequence(server, user.publicKey()));
     let saved = false;
     expect(await openAccount(server, offer, reply, policy, { sponsor: app.sponsor, save: () => { saved = true; } })).toMatchObject({ accepted: true });
     expect(saved).toBe(true);

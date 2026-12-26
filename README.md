@@ -17,7 +17,7 @@ In about two minutes it opens six accounts, tries to close all of them and print
 
 Every Stellar account needs a small deposit in XLM, the reserve. A wallet app can pay it for a new user: 1.5 XLM for an account that can hold one token such as USDC. If the user never comes back, that XLM stays locked. The app has no key that can close the account, and Stellar's own way to stop paying fails on an empty account with `op_low_reserve` ([why.test.ts](test/network/why.test.ts)).
 
-**How much is locked:** we estimate 1.1 million accounts and 1.7 million XLM on mainnet. These are accounts that an app paid for, that hold at most crumbs, that nobody has used for 90 days, and that no other key can close. About nine in ten of them were opened by one app. It is not only an old problem: about 250,000 of them were opened in the last 12 months, by at least 14 apps. You can check this: `npm run report` takes a random sample of 2,000 accounts, read-only ([how we counted](docs/numbers.md)).
+**How much is locked:** we estimate 1.1 million accounts and 1.7 million XLM on mainnet. These are accounts that an app paid for, that hold at most crumbs, that nobody has used for 90 days, and that no other key can close. About nine in ten of them were opened by one app. It is not only an old problem: about 220,000 of them were opened in the last 12 months, eight in ten by that same app. You can check this: `npm run report` takes a random sample of 2,000 accounts, read-only ([how we counted](docs/numbers.md)).
 
 ## What it does
 
@@ -34,15 +34,15 @@ The user signs a closing transaction on day one, together with the account openi
 
 There are things the network does not see here. They are listed under [Limits](#limits).
 
-**On the ledger.** Real answers from `npm run demo` on testnet, 27 December 2026. The demo waits 20 seconds instead of 90 days; the rule is the same:
+**On the ledger.** Real answers from `npm run demo` on testnet, 26 December 2026. The demo waits 20 seconds instead of 90 days; the rule is the same:
 
 | Case | Transaction |
 |---|---|
-| never used | [closed](https://stellar.expert/explorer/testnet/tx/2734df21f6d1093ba8c4e607e759a5fe19aedd1da6ae55775aa0162e958ae2bb) |
-| got XLM and token spam | [closed](https://stellar.expert/explorer/testnet/tx/bf2a38433d5f1750b029394857c9a18284e88408f3474fdfba9bd0bfe14fb539) |
-| holds 5 test dollars | [refused](https://stellar.expert/explorer/testnet/tx/513b41e605447484dbc8931c653db0b0d44aa7a85b6318d511cae4ff09a16685) |
-| holds 1 XLM | [refused](https://stellar.expert/explorer/testnet/tx/e31c68c01f56364da9f7d8ed3e964b7ded11417bf24ebd0b16f08c59d4aae496) |
-| holds 1 XLM, plain closing **without our check** | [closed, and the app got the user's 1 XLM](https://stellar.expert/explorer/testnet/tx/af1dd27f9045dad0823fc62f213db1ad070a48767ac070dc5f054cad6a97eb83) |
+| never used | [closed](https://stellar.expert/explorer/testnet/tx/dae14453e1c73c296d4a9167f6d82f156a03072f2502f5e11062c3d81b6d7d18) |
+| got XLM and token spam | [closed](https://stellar.expert/explorer/testnet/tx/5c82cdb7df8af36d707aa8bfd8b1b9529f38764f472238b84ec54214bdee054e) |
+| holds 5 test dollars | [refused](https://stellar.expert/explorer/testnet/tx/dc23ed4f2232287326f7f2e1ffbc7929d1215dec6e79786424ba1f5268b85104) |
+| holds 1 XLM | [refused](https://stellar.expert/explorer/testnet/tx/042d57239256f2d2465c18aafce6370014a1a11f9750944488353f684943006c) |
+| holds 1 XLM, plain closing **without our check** | [closed, and the app got the user's 1 XLM](https://stellar.expert/explorer/testnet/tx/4908112c673bd3208c58bc8249a05f40837a5453c57624af4a9c287d210a2277) |
 
 In the other cases the network turns the transaction away without recording it, so there is no link. Testnet is reset from time to time; run the demo for fresh links.
 
@@ -69,8 +69,9 @@ Wallet apps whose users hold their own keys and need a working address from the 
 // server: prepare the opening. Nothing is paid yet
 const offer = await offerOpening(horizon, address, policy);
 
-// phone: check it, then sign it together with the closings. The key never leaves the phone
-const reply = acceptOpening(offer, userKeys, policy);
+// phone: look the address up, check the offer, then sign it together with the closings. The key never leaves the phone
+const sequence = await currentSequence(horizon, address); // undefined for a new account
+const reply = acceptOpening(offer, userKeys, policy, sequence);
 
 // server: check the closings, save them, then pay
 const answer = await openAccount(horizon, offer, reply, policy, { sponsor: sponsorKeys, save });
@@ -79,7 +80,7 @@ const answer = await openAccount(horizon, offer, reply, policy, { sponsor: spons
 for await (const result of sweep(horizon, records, policy, keys)) if (result.action === "gone") await db.delete(recordId(result));
 ```
 
-**Users you already have** can join too. The next time they open your app, the same three calls add the closings to their account ([join.test.ts](test/network/join.test.ts)).
+**Users you already have** can join too, if your app pays for their account and it has trustlines for the tokens of your policy and nothing else. The next time they open your app, the same calls add the closings ([join.test.ts](test/network/join.test.ts)).
 
 [docs/wallet.md](docs/wallet.md) has the one-time setup, the policy both sides share, and what to tell the user. [examples/wallet-app.ts](examples/wallet-app.ts) is a small wallet app in one file; run it with `npm run example`.
 
