@@ -32,7 +32,7 @@ In the other two cases the network turns the transaction away without recording 
 
 Stellar already lets an app stop sponsoring an account, but only if the account can pay the reserve itself. An account that was never used cannot, so the network answers `op_low_reserve` and the XLM stays locked. [why.test.ts](test/network/why.test.ts) shows this on live testnet, and then closes the same account with Reserve Return.
 
-Services that hold the account's key can simply merge it back. A wallet whose users hold their own keys cannot. Another Stellar team puts it this way: "An address that is created and never used is money gone for good" ([cavos-labs/reserve](https://github.com/cavos-labs/reserve)).
+Services that hold the account's key can simply merge it back. A wallet whose users hold their own keys cannot. Account closing tools such as [LumenWipe](https://github.com/LumenWipe/lumenwipe) and [Dustin](https://github.com/mkaya13/dustin) need the owner to come back and sign. The users we mean never come back, so Reserve Return takes that signature on day one and lets the network check the conditions later. Another Stellar team puts it this way: "An address that is created and never used is money gone for good" ([cavos-labs/reserve](https://github.com/cavos-labs/reserve)).
 
 **How much is locked.** `npm run report -- <address>` samples a real mainnet sponsor, read-only. On 25 December 2026 we looked at 200 random accounts of each sponsor:
 
