@@ -1,0 +1,11 @@
+# Limits, in full
+
+- It works for accounts opened with it. It cannot free XLM that is already locked.
+- The network does not look at Soroban-only tokens, contract positions or claimable balances in this transaction. For contract tokens, give `sweep` the check `holdsContractToken` ([beyond.test.ts](../test/network/beyond.test.ts)). An app that uses contract positions must write its own `alsoCheck`.
+- Closing an account has to send its last XLM somewhere: up to 0.01 XLM goes to the sponsor. So do token crumbs, up to a limit the app sets per token (`dust`). The user agrees to both limits by signing.
+- A closing that fails on the ledger is used up, costs the app a fee and restarts the 90 days. The user signs three, and `sweep` looks at both the user's and the app's account first so that this stays rare. The app's account needs about 1 spare XLM while a closing runs, and a little of each token to close accounts with crumbs.
+- If the user removes the app's trustline, or anyone sends the account more than the limits, it stays open. A stranger can do that on purpose for less than a cent per account. It is even cheaper if the account has token crumbs and the stranger adds another one in the seconds between the app's top-up and the closing. Nobody gains or loses the user's money that way; the XLM stays locked, as it does today.
+- The network checks the XLM limit with a throwaway token, the guard token (see "How it works" in the README). A stranger cannot use it to block every account, because the network lets nobody but the app and its users hold it ([outsider.test.ts](../test/network/outsider.test.ts)). This depends on the setup: create its issuer with `guardIssuerOperations` and run `checkGuardIssuer` before the first user.
+- The network counts a transaction as use only if the user's account is its source. A fee bump paid by the app is fine. If the app puts a user's payment inside a transaction of its own, add `usedNow(user)` to it, or the 90 days do not restart ([beyond.test.ts](../test/network/beyond.test.ts)). If somebody sends the user money, the 90 days do not restart, but the account stays open as long as the money is in it.
+- The network would also close an empty account to which the user added a second signer. `sweep` skips such accounts to be safe.
+- Built and tested on testnet. Not audited, and not used by a wallet yet.
