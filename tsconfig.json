@@ -5,5 +5,5 @@
     "strict": true, "noUncheckedIndexedAccess": true, "noUnusedLocals": true,
     "allowImportingTsExtensions": true, "noEmit": true, "skipLibCheck": true
   },
-  "include": ["src", "test", "web"]
+  "include": ["src", "test", "web", "examples"]
 }

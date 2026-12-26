@@ -1,11 +1,21 @@
-import type { Horizon } from "@stellar/stellar-sdk";
+import { type Horizon, Operation, type xdr } from "@stellar/stellar-sdk";
 import { guardAsset } from "./closing.ts";
+import { GUARD_ISSUER_FLAGS } from "./guard.ts";
 import type { Policy } from "./types.ts";
+
+/**
+ * App side, once: creates the guard issuer with its flags already set. Put both operations
+ * in one transaction from the sponsor and let the guard issuer sign it too. Costs 1 XLM.
+ */
+export const guardIssuerOperations = (policy: Policy): xdr.Operation[] => [
+  Operation.createAccount({ destination: policy.guardIssuer, startingBalance: "1" }),
+  Operation.setOptions({ source: policy.guardIssuer, setFlags: GUARD_ISSUER_FLAGS }),
+];
 
 /**
  * App side, once before the first opening: is the guard token out of everybody's reach?
  * Whoever got an authorized trustline before the flags were set could trade against the
- * guard offer and break every closing. Set the flags in the transaction that creates the issuer.
+ * guard offer and break every closing. `guardIssuerOperations` leaves no such gap.
  */
 export async function checkGuardIssuer(server: Horizon.Server, policy: Policy): Promise<void> {
   const [{ flags }, { records }] = await Promise.all([

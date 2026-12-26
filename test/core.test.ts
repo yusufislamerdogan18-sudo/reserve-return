@@ -1,8 +1,9 @@
-import { Account, Asset, Keypair, Networks, Operation, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Account, Asset, type Horizon, Keypair, Networks, NotFoundError, Operation, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import {
   classify, DAY, accountStatus, type AccountView, buildClosing, buildOptOut, explain, amountToStroops, DEFAULT_DUST, guardAmount, INT64_MAX,
   nextClosing, planOpenedAt, buildOpening, type Policy, prepareSubmission, SEQUENCE_GAP, signClosings, stroopsToAmount, verifyClosing, verifyOpening, crumbTopUps, problemWith,
+  acceptOpening, openAccount, type OpeningOffer, type OpeningReply, sweep,
 } from "../src/core/index.ts";
 
 const user = Keypair.random(), sponsor = Keypair.random(), guardIssuer = Keypair.random();
@@ -218,4 +219,46 @@ describe("report", () => {
     expect(kind(1, line())).toBe("in use");
     expect(kind(2, line(payer))).toBe("in use"); // an offer or data entry
   });
+});
+
+describe("opening between two parties", () => {
+  const account = new Account(policy.sponsor, "7");
+  const offer = { opening: buildOpening(account, user.publicKey(), openedAt, policy).toXDR(), openedAt: openedAt.toString() };
+  const server = {
+    sent: [] as Transaction[],
+    async submitTransaction(tx: Transaction) { this.sent.push(tx); },
+  };
+  const open = (...[o, reply]: [OpeningOffer, OpeningReply]) => {
+    server.sent = [];
+    return openAccount(server as unknown as Horizon.Server, o, reply, sponsor, policy);
+  };
+  it("ends with both signatures on the opening the app made", async () => {
+    expect(await open(offer, JSON.parse(JSON.stringify(acceptOpening(offer, user, policy))))).toMatchObject({ accepted: true });
+    const [sent] = server.sent;
+    expect(sent!.signatures).toHaveLength(2);
+    for (const key of [user, sponsor]) expect(sent!.signatures.some((s) => key.verify(sent!.hash(), s.signature))).toBe(true);
+  });
+  it("the user does not sign an opening that does more than agreed", () => {
+    const builder = TransactionBuilder.cloneFrom(buildOpening(account, user.publicKey(), openedAt, policy));
+    const extra = builder.addOperation(Operation.setOptions({ source: user.publicKey(), masterWeight: 0 })).build();
+    expect(() => acceptOpening({ ...offer, opening: extra.toXDR() }, user, policy)).toThrow("not what was agreed");
+  });
+  it.each<[string, (reply: OpeningReply) => OpeningReply, string]>([
+    ["closings are missing", (r) => ({ ...r, record: { ...r.record, closings: [], crumbClosings: [] } }), "missing"],
+    ["the closings are for another opening", (r) => ({ ...r, record: { ...r.record, openedAt: "5" } }), "another opening"],
+    ["the closings are for another account", (r) => ({ ...r, record: { ...r.record, account: sponsor.publicKey() } }), "another account"],
+  ])("the app does not pay if %s", async (_, change, reason) => {
+    await expect(open(offer, change(acceptOpening(offer, user, policy)))).rejects.toThrow(reason);
+    expect(server.sent).toHaveLength(0);
+  });
+});
+
+it("a sweep goes on after an account it could not read", async () => {
+  const server = {
+    loadAccount: async (address: string) => { throw address === "a" ? new Error("outage") : new NotFoundError("gone", {} as never); },
+  } as unknown as Horizon.Server;
+  const records = ["a", "b"].map((account) => ({ account, openedAt: "0", closings: [], crumbClosings: [] }));
+  const actions = [];
+  for await (const { account, action } of sweep(server, records, policy, { sponsor, guardIssuer })) actions.push([account, action]);
+  expect(actions).toEqual([["a", "failed"], ["b", "gone"]]);
 });

@@ -11,6 +11,20 @@ export type SweepResult =
   | { account: string; action: "gone" | "out-of-closings" }
   | { account: string; action: "submitted"; result: Submission };
 
+/** App side, regularly: goes through the stored records one by one. An outage on one account does not stop the rest. */
+export async function* sweep(
+  server: Horizon.Server, records: Iterable<ClosingRecord> | AsyncIterable<ClosingRecord>, policy: Policy,
+  keys: { sponsor: Keypair; guardIssuer: Keypair },
+): AsyncGenerator<SweepResult | { account: string; action: "failed"; error: unknown }> {
+  for await (const record of records) {
+    try {
+      yield await sweepOne(server, record, policy, keys);
+    } catch (error) {
+      yield { account: record.account, action: "failed", error };
+    }
+  }
+}
+
 /** Closes one account if it looks idle and empty. `force` skips the preview and lets the network decide. */
 export async function sweepOne(
   server: Horizon.Server, record: ClosingRecord, policy: Policy,

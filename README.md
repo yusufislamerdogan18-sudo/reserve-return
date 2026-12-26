@@ -60,18 +60,49 @@ In under two minutes it opens five accounts on testnet, tries to close all of th
 | Command | What it does |
 |---|---|
 | `npm run web` | The same demo in your browser: open an account, pick what happens to it, try to close it |
+| `npm run example` | A small wallet app, phone and server apart, that uses the package below |
 | `npm test` | Unit tests, no network |
 | `npm run test:network` | The rules above and their edge cases on live testnet, about two minutes |
 | `npm run web:build` | Builds the browser demo as a static site in `dist/` |
 | `npm run report -- <address>` | Read-only estimate for a real mainnet sponsor |
 
+## Add it to your wallet
+
+```
+npm install github:yusufislamerdogan18-sudo/reserve-return @stellar/stellar-sdk
+```
+
+Your server and the user's phone agree on one `policy`: who pays, which tokens, how long idle, how much may be left behind. Then an account opens in three steps. The user's key never leaves the phone, and everything that travels is plain JSON.
+
+```ts
+// server: prepare the account opening, nothing is paid yet
+const offer = await offerOpening(horizon, address, policy);
+
+// phone: check it, then sign it together with the closings
+const reply = acceptOpening(offer, userKeys, policy);
+
+// server: store the closings, check them, then pay
+await db.save(reply.record);
+const answer = await openAccount(horizon, offer, reply, sponsorKeys, policy);
+```
+
+After that, one job on your server closes what nobody used:
+
+```ts
+for await (const result of sweep(horizon, db.records(), policy, { sponsor: sponsorKeys, guardIssuer: guardKeys })) {
+  if (result.action === "submitted" && result.result.accepted) await db.remove(result.account);
+}
+```
+
+[examples/wallet-app.ts](examples/wallet-app.ts) is the whole thing in one file, with the one-time setup and what to do when the network's reply gets lost. If your app opens many accounts at the same moment, queue the openings: they all use the sponsor account's sequence number.
+
 ## How it works
 
-1. **Open.** The user's side checks the opening the app prepared, then signs it together with three closings, each in two versions: for an empty account and for one with token crumbs. The app checks the closings, then opens the account and pays the reserves ([opening.ts](src/core/opening.ts), [verify.ts](src/core/verify.ts)).
+1. **Open.** The user's side checks the opening the app prepared, then signs it together with three closings, each in two versions: for an empty account and for one with token crumbs. The app checks the closings, then opens the account and pays the reserves ([accounts.ts](src/core/accounts.ts), [opening.ts](src/core/opening.ts), [verify.ts](src/core/verify.ts)).
 2. **Wait.** Normal use keeps the closing valid but restarts the 90 days (`minSeqAge`, CAP-21).
 3. **Close.** The closing ([closing.ts](src/core/closing.ts)) places an offer that only fits an account with almost no XLM ([guard.ts](src/core/guard.ts)), removes it, removes the app's trustlines and merges the account. If token crumbs are left, the app first tops them up to exactly 0.01, and the closing sends that 0.01 back, because a payment signed in advance has a fixed amount. If any step fails, the account keeps everything it had.
 
-There is no contract. The app stores six signed transactions per user (three attempts, two versions each) and runs a regular sweep (`sweepOne`). The user keeps the only key and can cancel every closing with one transaction (`buildOptOut`); while the account holds no XLM, someone else has to pay that fee.
+There is no contract. The app stores six signed transactions per user (three attempts, two versions each) and runs a regular `sweep`. The user keeps the only key and can cancel every closing with one transaction (`buildOptOut`); while the account holds no XLM, someone else has to pay that fee.
 
 ## Limits
 

@@ -1,6 +1,7 @@
 export * from "./types.ts";
 export * from "./guard.ts";
 export * from "./opening.ts";
+export * from "./accounts.ts";
 export * from "./closing.ts";
 export * from "./guard-issuer.ts";
 export * from "./verify.ts";

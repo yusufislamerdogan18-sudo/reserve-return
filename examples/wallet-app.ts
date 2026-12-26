@@ -1,0 +1,93 @@
+/**
+ * A small wallet app in two halves, the phone and the server. They only exchange JSON,
+ * so you can put your own API between them. Run it on testnet with `npm run example`.
+ */
+import { Asset, Horizon, Keypair, Networks, TransactionBuilder } from "@stellar/stellar-sdk";
+import {
+  acceptOpening, checkGuardIssuer, DEFAULT_DUST, guardIssuerOperations, offerOpening, openAccount, openingLanded,
+  type OpeningOffer, type OpeningReply, type Policy, sweep,
+} from "reserve-return";
+
+const horizon = new Horizon.Server("https://horizon-testnet.stellar.org");
+const sponsor = Keypair.random(); // pays the reserves
+const guardIssuer = Keypair.random(); // issues the guard token, nothing else
+
+/** Ship the same policy in the phone app and on the server. */
+const policy: Policy = {
+  networkPassphrase: Networks.TESTNET,
+  sponsor: sponsor.publicKey(),
+  guardIssuer: guardIssuer.publicKey(),
+  tokens: [{ asset: new Asset("USDC", "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"), dust: DEFAULT_DUST }],
+  idleSeconds: 20, // use 90 * 86400 in your app
+  dustStroops: DEFAULT_DUST,
+};
+
+/** The server. It holds the sponsor's key and one record per user, never a user's key. */
+const appServer = {
+  offers: new Map<string, OpeningOffer>(),
+  records: new Map<string, string>(), // your database
+
+  /** Once, before the first user. */
+  async setUp() {
+    const setup = new TransactionBuilder(await horizon.loadAccount(policy.sponsor), {
+      fee: "10000", networkPassphrase: policy.networkPassphrase,
+    }).setTimeout(60);
+    guardIssuerOperations(policy).forEach((operation) => setup.addOperation(operation));
+    const tx = setup.build();
+    tx.sign(sponsor, guardIssuer);
+    await horizon.submitTransaction(tx);
+    await checkGuardIssuer(horizon, policy);
+  },
+
+  async signUp(address: string): Promise<string> {
+    const offer = await offerOpening(horizon, address, policy);
+    this.offers.set(address, offer);
+    return JSON.stringify(offer);
+  },
+
+  async finish(address: string, message: string): Promise<boolean> {
+    const offer = this.offers.get(address);
+    if (!offer) throw new Error("Sign up first");
+    const reply = JSON.parse(message) as OpeningReply;
+    this.records.set(address, JSON.stringify(reply.record)); // store it before paying
+    try {
+      const answer = await openAccount(horizon, offer, reply, sponsor, policy);
+      if (!answer.accepted) this.records.delete(address); // nothing was opened: let the phone sign up again
+      return answer.accepted;
+    } catch {
+      return openingLanded(horizon, reply.record); // the network's reply got lost
+    }
+  },
+
+  /** Every night. */
+  async closeUnused() {
+    const records = [...this.records.values()].map((record) => JSON.parse(record));
+    for await (const result of sweep(horizon, records, policy, { sponsor, guardIssuer })) {
+      if (result.action === "submitted" && result.result.accepted) this.records.delete(result.account);
+      console.log("  ", result.account.slice(0, 6), JSON.stringify(result.action === "skipped" ? result.status : result));
+    }
+  },
+};
+
+/** The phone. The user's key never leaves it. */
+async function phoneSignsUp(): Promise<Keypair> {
+  const user = Keypair.random();
+  const offer = JSON.parse(await appServer.signUp(user.publicKey())) as OpeningOffer;
+  const reply = acceptOpening(offer, user, policy); // throws if the server asks for anything else
+  if (!await appServer.finish(user.publicKey(), JSON.stringify(reply))) throw new Error("The account was not opened");
+  return user;
+}
+
+await fetch(`https://friendbot.stellar.org?addr=${sponsor.publicKey()}`);
+await appServer.setUp();
+await phoneSignsUp();
+await phoneSignsUp();
+console.log("Two accounts opened. The app looks at them right away:");
+await appServer.closeUnused();
+console.log("And again after the idle time:");
+await new Promise((done) => setTimeout(done, 25_000));
+await appServer.closeUnused();
+if (appServer.records.size) {
+  console.log("UNEXPECTED: an unused account is still open.");
+  process.exitCode = 1;
+}
