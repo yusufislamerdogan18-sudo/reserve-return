@@ -4,7 +4,9 @@
 
 **[Open the live demo](https://yusufislamerdogan18-sudo.github.io/reserve-return/)** (testnet, no wallet needed) · [Watch the 2-minute video](https://youtu.be/WPr9Y2Wonh8)
 
-Or run it yourself on testnet. It needs Node 22.12 or newer, but no keys, no wallet and no money:
+## How to run
+
+The demo runs on testnet. It needs Node 22.12 or newer, but no keys, no wallet and no money:
 
 ```
 npm ci
