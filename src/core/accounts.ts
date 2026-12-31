@@ -53,6 +53,7 @@ export const currentSequence = async (server: Horizon.Server, user: string): Pro
  * call an existing account new, and get closings that are valid before the idle time starts.
  */
 export function acceptOpening(offer: OpeningOffer, user: Keypair, policy: Policy, sequence: string | undefined): OpeningReply {
+  if (arguments.length < 4) throw new Error("Pass what currentSequence returned, also when it is undefined"); // plain JavaScript
   const opening = read(offer, policy);
   const openedAt = BigInt(offer.openedAt);
   if (!verifyOpening(opening, user.publicKey(), openedAt, policy, sequence)) throw new Error("The opening is not what was agreed");

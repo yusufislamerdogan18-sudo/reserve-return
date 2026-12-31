@@ -339,6 +339,8 @@ describe("opening between two parties", () => {
   });
   it("the user does not sign an opening for a new account when the account exists", () => {
     expect(() => acceptOpening(offer, user, policy, "77")).toThrow("not what was agreed");
+    // @ts-expect-error a phone app in plain JavaScript that forgets the sequence
+    expect(() => acceptOpening(offer, user, policy)).toThrow("Pass what currentSequence returned");
   });
   it.each<[string, (reply: OpeningReply) => OpeningReply, string]>([
     ["closings are missing", (r) => ({ ...r, record: { ...r.record, closings: [], crumbClosings: [] } }), "missing"],

@@ -163,14 +163,13 @@ const readLocked = (change: "open" | "closed"): Step => async () => {
 async function openAccount(): Promise<void> {
   if (state.busy) return;
   archiveAnswer();
-  const firstTime = !state.app;
   // For the keyboard: the next choice, what happens to the account, comes right after the title.
   if (document.activeElement === $("act")) $("title").focus({ preventScroll: true });
   state.account = undefined;
   state.asking = false;
   await run(setUpApp, openUser, readLocked("open"), async () => {
     announce(`Account opened. The app has ${state.locked} XLM locked. Now pick what happens to the account.`);
-    if (firstTime || document.activeElement === document.body) $("title").focus({ preventScroll: true });
+    if (document.activeElement === document.body) $("title").focus({ preventScroll: true });
   });
 }
 
