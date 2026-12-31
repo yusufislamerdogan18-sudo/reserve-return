@@ -2,7 +2,9 @@
 
 **Wallet apps get back the XLM they lock for new users who never show up. The Stellar network itself refuses if the account holds more than 0.01 XLM or 0.01 of a dollar token, or sent a transaction recently.**
 
-Try it on testnet. It needs Node 22.12 or newer, but no keys, no wallet and no money:
+**[Open the live demo](https://yusufislamerdogan18-sudo.github.io/reserve-return/)** (testnet, no wallet needed) · [Watch the 2-minute video](https://youtu.be/WPr9Y2Wonh8)
+
+Or run it yourself on testnet. It needs Node 22.12 or newer, but no keys, no wallet and no money:
 
 ```
 npm ci
